@@ -7,7 +7,7 @@ sample, `Sample-01` of
 which signs in with [`@auth0/auth0-react`](https://github.com/auth0/auth0-react)
 and calls an Express API that checks Auth0 access tokens. It moves the app to
 [`@udibo/oauth2`](https://github.com/udibo/oauth2), still signing in through
-Auth0, and then to Udibo's hosted identity service, one tagged step at a time.
+Auth0, and then to [Udibo's hosted identity service](https://www.udibo.com/), one tagged step at a time.
 Each step is a commit range you can read on its own; compare two tags to see
 exactly what that step changes.
 
