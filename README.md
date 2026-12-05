@@ -350,7 +350,7 @@ instead of showing its login page. Nothing stands in for any provider:
 | Profile | After signing in, the profile shows the test user (its `email`, or at Udibo, whose test user has none, its `preferred_username`) and the provider's subject (`auth0\|…` at Auth0, a UUID at Udibo); where the user has an email, the page's heading shows it |
 | The API | Accepts the access token the app sends, a JWT from the provider for the API's audience and this client, and refuses it with 401 `invalid_token` once its signature is altered |
 | Logging out | Returns to the app signed out, through the provider's `end_session_endpoint` with `id_token_hint` and `post_logout_redirect_uri`, and the next protected page asks the provider for the password again |
-| Another API's token | A client-credentials token from the same provider for `https://other-api.example` gets 401 `invalid_token`. At Auth0 it needs `AUTH0_OTHER_AUDIENCE_CLIENT_ID` and `AUTH0_OTHER_AUDIENCE_CLIENT_SECRET`, and skips alone without them |
+| Another API's token | A client-credentials token from the same provider for `https://other-api.example` gets 401 `invalid_token`. At Auth0 it needs `AUTH0_OTHER_AUDIENCE_CLIENT_ID` and `AUTH0_OTHER_AUDIENCE_CLIENT_SECRET`, at Udibo `UDIBO_OTHER_AUDIENCE_CLIENT_ID` and `UDIBO_OTHER_AUDIENCE_CLIENT_SECRET`, and skips alone without them |
 
 CI runs `npm test`, `npm run test:behavior` and `npm run test:e2e` (through
 the local identity provider) on Node 22 and 24 for every push and pull
@@ -470,7 +470,7 @@ trace includes what each step typed.
 | --- | --- | --- | --- |
 | 0 | not used | 22, 24 (CI); 26 (locally) | 2026-11-06, [run 42172564187](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42172564187): 6 of 6 passed |
 | 1 | 0.99.2 | 22, 24 (CI); 26 (locally) | 2026-11-08 with 0.51.0, [run 42560839171](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42560839171): 7 of 7 passed. With 0.99.2 the browser tests passed 7 of 7 locally through the local identity provider on 2026-12-05; the live run is not repeated yet |
-| 2 | 26 (local) | 16 (local) | 2026-12-05 |
+| 2 | 0.99.2 | 22, 24 (CI); 26 (locally) | 2026-11-10 with 0.51.0, [run 42954125573](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42954125573): 7 of 7 passed against Udibo, 7 of 7 against Auth0. With 0.99.2 the browser tests passed 7 of 7 locally through the local identity provider on 2026-12-05; the live runs are not repeated yet |
 
 ## The upstream sample's README
 
