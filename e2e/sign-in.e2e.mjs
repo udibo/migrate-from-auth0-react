@@ -149,18 +149,21 @@ test("the API accepts the access token the app sends, and refuses it once altere
 
 test("logging out returns to the app signed out, and ends the session at the provider", async ({ page }) => {
   await signIn(page);
+  // The app is already on / when logout starts, so waiting for / alone would
+  // pass before the browser has been to the provider's end-session endpoint.
+  let leftForProvider = false;
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && atProvider(new URL(request.url()))) leftForProvider = true;
+  });
+  const returned = page.waitForEvent("framenavigated", {
+    predicate: (frame) => leftForProvider && frame === page.mainFrame() && atApp(new URL(frame.url())),
+  });
   await page.locator("#profileDropDown").click();
   await page.locator("#qsLogoutBtn").first().click();
+  await returned;
   await page.waitForURL((url) => atApp(url) && url.pathname === "/");
   await expect(page.locator("#qsLoginBtn").first()).toBeVisible();
 
-  if (!provider.endsSessionOnLogout) {
-    test.info().annotations.push({
-      type: "not checked",
-      description: `${provider.name} advertises no end_session_endpoint (udibo/oauth2#177), so the client signs out locally only`,
-    });
-    return;
-  }
   await page.goto("/profile");
   await reachProvider(page);
   await expect(page.locator(provider.page.username)).toBeVisible();

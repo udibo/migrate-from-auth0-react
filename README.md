@@ -68,7 +68,7 @@ because they are the baseline it is compared with:
 ## Step 1: @udibo/oauth2, still signing in through Auth0
 
 Step 1 replaces `@auth0/auth0-react` with
-[`@udibo/oauth2`](https://github.com/udibo/oauth2) 0.51.0 and changes nothing
+[`@udibo/oauth2`](https://github.com/udibo/oauth2) 0.99.2 and changes nothing
 at Auth0: the same application, API, user and settings as step 0. It is the
 first half of the switch: the app now runs on a provider-neutral OAuth2
 client, so step 2 can move it to Udibo by changing configuration.
@@ -86,10 +86,9 @@ client, so step 2 can move it to Udibo by changing configuration.
 | `logout({ logoutParams: { returnTo } })` | `logout({ returnTo })`, which sends the browser to the tenant's `end_session_endpoint` (`/oidc/logout`) with `id_token_hint` and `post_logout_redirect_uri` |
 | `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_AUDIENCE` | `OAUTH_ISSUER` (for Auth0, `https://<domain>/`), `OAUTH_CLIENT_ID`, `OAUTH_AUDIENCE`, read by both the app and the API |
 
-`DirectClient` takes no default authorization-request parameter, and
-`RequireAuth` and `useOAuth2().login()` pass only `returnTo`, so `src/auth.js`
-subclasses it to add `audience` to every sign-in
-([udibo/oauth2#189](https://github.com/udibo/oauth2/issues/189)). Without
+`src/auth.js` passes `audience` in `DirectClient`'s `authorizationParams`, so
+every sign-in carries it, including the ones `RequireAuth` and
+`useOAuth2().login()` start. Without
 `audience`, Auth0 issues an opaque access token for its own `/userinfo`
 endpoint, as its documentation describes, which the API cannot verify.
 
@@ -223,10 +222,10 @@ Chromium through one of two authorization servers, chosen by `E2E_PROVIDER`:
 - **By default, `@udibo/oauth2`'s local identity provider** (`udibo-oauth2 idp
   dev`), seeded from `e2e/idp.json` with a synthetic user and two clients, and
   started by the test run. It needs no secrets, and CI runs it on every push.
-  The provider sends no CORS headers, so a browser client on another origin
-  cannot call it ([udibo/oauth2#190](https://github.com/udibo/oauth2/issues/190));
-  the tests put a small proxy in front of it (`e2e/cors-proxy.mjs`) that adds
-  them for the app's origin and passes everything else through. The app runs
+  The provider answers CORS for the origins of its clients' redirect URIs and
+  for the `corsOrigins` it is given, and accepts a `post_logout_redirect_uri`
+  only on an exact match; the test run adds the app's origin, port included,
+  to both in a copy of the seed. The app runs
   on `http://127.0.0.1:3000` here, or on `E2E_APP_PORT` and `E2E_API_PORT`
   when 3000 and 3001 are taken.
 - **With `E2E_PROVIDER=auth0`, the Auth0 tenant**, on upstream's ports 3000
@@ -247,7 +246,7 @@ instead of showing its login page. Nothing stands in for either provider:
 | A wrong password | The user stays at the provider, signed out |
 | Profile | After signing in, the profile page shows the test user's email and the provider's subject (`auth0\|…` at Auth0) |
 | The API | Accepts the access token the app sends, a JWT from the provider for the API's audience and this client, and refuses it with 401 `invalid_token` once its signature is altered |
-| Logging out | Returns to the app signed out, and the next protected page asks the provider for the password again. The local provider advertises no `end_session_endpoint` ([udibo/oauth2#177](https://github.com/udibo/oauth2/issues/177)), so there only the local sign-out is checked: the redirect to the end-session endpoint, with `id_token_hint` and `post_logout_redirect_uri`, is exercised only by the Auth0 run |
+| Logging out | Returns to the app signed out, through the provider's `end_session_endpoint` with `id_token_hint` and `post_logout_redirect_uri`, and the next protected page asks the provider for the password again |
 | Another API's token | A client-credentials token from the same provider for `https://other-api.example` gets 401 `invalid_token`. At Auth0 it needs `AUTH0_OTHER_AUDIENCE_CLIENT_ID` and `AUTH0_OTHER_AUDIENCE_CLIENT_SECRET`, and skips alone without them |
 
 CI runs `npm test`, `npm run test:behavior` and `npm run test:e2e` (through
@@ -327,7 +326,7 @@ trace includes what each step typed.
 | Step | `@udibo/oauth2` | Node.js | Last live run |
 | --- | --- | --- | --- |
 | 0 | not used | 22, 24 (CI); 26 (locally) | 2026-11-06, [run 42172564187](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42172564187): 6 of 6 passed |
-| 1 | 0.51.0 | 22, 24 (CI); 26 (locally) | 2026-11-08, [run 42560839171](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42560839171): 7 of 7 passed |
+| 1 | 0.99.2 | 22, 24 (CI); 26 (locally) | 2026-11-08 with 0.51.0, [run 42560839171](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42560839171): 7 of 7 passed. With 0.99.2 the browser tests passed 7 of 7 locally through the local identity provider on 2026-12-05; the live run is not repeated yet |
 
 ## The upstream sample's README
 

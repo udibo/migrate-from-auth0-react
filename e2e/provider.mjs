@@ -12,7 +12,6 @@ const env = process.env;
 export const AUTH0_REQUIRED = ["AUTH0_DOMAIN", "AUTH0_CLIENT_ID", "AUTH0_AUDIENCE", "AUTH0_TEST_USERNAME", "AUTH0_TEST_PASSWORD"];
 
 export const LOCAL_ISSUER = "http://127.0.0.1:9400";
-export const LOCAL_PROVIDER_PORT = 9401;
 
 // Auth0 sends the browser back only to its registered callback,
 // http://localhost:3000. The local provider matches a 127.0.0.1 callback on
@@ -38,7 +37,6 @@ function auth0() {
         ? { id: env.AUTH0_OTHER_AUDIENCE_CLIENT_ID, secret: env.AUTH0_OTHER_AUDIENCE_CLIENT_SECRET }
         : null,
     subjectPattern: /^auth0\|/,
-    endsSessionOnLogout: true,
     page: {
       username: 'input[name="username"]',
       password: 'input[name="password"]',
@@ -66,9 +64,6 @@ function local() {
     tokenEndpoint: `${LOCAL_ISSUER}/token`,
     otherAudienceClient: { id: other.id, secret: other.secret },
     subjectPattern: new RegExp(`^${user.id}$`),
-    // It serves /logout but does not advertise it as end_session_endpoint
-    // (udibo/oauth2#177), so the client can only sign out locally.
-    endsSessionOnLogout: false,
     page: {
       username: "#username",
       password: "#password",

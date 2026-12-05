@@ -1,9 +1,12 @@
 import { defineConfig, devices } from "@playwright/test";
 import dotenv from "dotenv";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 dotenv.config({ path: ".env.local", quiet: true });
 
-const { LOCAL_ISSUER, LOCAL_PROVIDER_PORT, provider } = await import("./e2e/provider.mjs");
+const { LOCAL_ISSUER, provider } = await import("./e2e/provider.mjs");
 
 const appPort = new URL(provider.appOrigin).port;
 const apiPort = new URL(provider.apiOrigin).port;
@@ -16,21 +19,26 @@ const appEnv = {
   API_BASE_URL: provider.apiOrigin,
 };
 
-// The local identity provider, behind a proxy that adds the CORS headers a
-// browser client needs and the provider does not send. Its issuer is the
-// proxy's address, which is where the app and the API reach it.
-const localProvider = [
-  {
-    command: `npx udibo-oauth2 idp dev --config e2e/idp.json --port ${LOCAL_PROVIDER_PORT} --issuer ${LOCAL_ISSUER}`,
-    url: `http://127.0.0.1:${LOCAL_PROVIDER_PORT}/.well-known/openid-configuration`,
-    reuseExistingServer: false,
-  },
-  {
-    command: `node e2e/cors-proxy.mjs ${new URL(LOCAL_ISSUER).port} ${LOCAL_PROVIDER_PORT} ${provider.appOrigin}`,
-    url: `${LOCAL_ISSUER}/.well-known/openid-configuration`,
-    reuseExistingServer: false,
-  },
-];
+// The local identity provider, seeded from e2e/idp.json. Its redirect URI
+// matches the app on any loopback port, but CORS and the post-logout redirect
+// need the exact origin, port included, so a copy of the seed adds it.
+function localProvider() {
+  const seed = JSON.parse(readFileSync("e2e/idp.json", "utf8"));
+  const [spa, ...clients] = seed.clients;
+  const config = join(mkdtempSync(join(tmpdir(), "e2e-idp-")), "idp.json");
+  writeFileSync(config, JSON.stringify({
+    ...seed,
+    corsOrigins: [provider.appOrigin],
+    clients: [{ ...spa, postLogoutRedirectUris: [provider.appOrigin] }, ...clients],
+  }));
+  return [
+    {
+      command: `npx udibo-oauth2 idp dev --config ${config} --port ${new URL(LOCAL_ISSUER).port} --issuer ${LOCAL_ISSUER}`,
+      url: `${LOCAL_ISSUER}/.well-known/openid-configuration`,
+      reuseExistingServer: false,
+    },
+  ];
+}
 
 export default defineConfig({
   testDir: "e2e",
@@ -49,7 +57,7 @@ export default defineConfig({
   // The authorization server sends the browser back only to a registered URL;
   // e2e/provider.mjs says where the app and the API listen for each provider.
   webServer: [
-    ...(provider.issuer === LOCAL_ISSUER ? localProvider : []),
+    ...(provider.issuer === LOCAL_ISSUER ? localProvider() : []),
     {
       command: "npm run build && node server.js",
       url: provider.appOrigin,
