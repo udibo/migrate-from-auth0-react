@@ -350,7 +350,7 @@ instead of showing its login page. Nothing stands in for any provider:
 | Profile | After signing in, the profile shows the test user (its `email`, or at Udibo, whose test user has none, its `preferred_username`) and the provider's subject (`auth0\|…` at Auth0, a UUID at Udibo); where the user has an email, the page's heading shows it |
 | The API | Accepts the access token the app sends, a JWT from the provider for the API's audience and this client, and refuses it with 401 `invalid_token` once its signature is altered |
 | Logging out | Returns to the app signed out, through the provider's `end_session_endpoint` with `id_token_hint` and `post_logout_redirect_uri`, and the next protected page asks the provider for the password again |
-| Another API's token | A client-credentials token from the same provider for `https://other-api.example` gets 401 `invalid_token`. At Auth0 it needs `AUTH0_OTHER_AUDIENCE_CLIENT_ID` and `AUTH0_OTHER_AUDIENCE_CLIENT_SECRET`, and skips alone without them |
+| Another API's token | A client-credentials token from the same provider for `https://other-api.example` gets 401 `invalid_token`. At Auth0 it needs `AUTH0_OTHER_AUDIENCE_CLIENT_ID` and `AUTH0_OTHER_AUDIENCE_CLIENT_SECRET`, at Udibo `UDIBO_OTHER_AUDIENCE_CLIENT_ID` and `UDIBO_OTHER_AUDIENCE_CLIENT_SECRET`, and skips alone without them |
 
 CI runs `npm test`, `npm run test:behavior` and `npm run test:e2e` (through
 the local identity provider) on Node 22 and 24 for every push and pull
