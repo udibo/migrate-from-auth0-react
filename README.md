@@ -470,7 +470,7 @@ trace includes what each step typed.
 | --- | --- | --- | --- |
 | 0 | not used | 22, 24 (CI); 26 (locally) | 2026-11-06, [run 42172564187](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42172564187): 6 of 6 passed |
 | 1 | 0.114.2 | 22, 24 (CI); 26 (locally) | 2026-11-08 with 0.51.0, [run 42560839171](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42560839171): 7 of 7 passed. With 0.114.2 the unit, behaviour and browser tests passed locally through the local identity provider on 2026-12-08; the live run is not repeated yet |
-| 2 | 26 (local) | 16 (local) | 2026-12-05 |
+| 2 | 0.114.2 | 22, 24 (CI); 26 (locally) | 2026-11-10 with 0.51.0, [run 42954125573](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42954125573): 7 of 7 passed against Udibo, 7 of 7 against Auth0. With 0.114.2 the unit, behaviour and browser tests passed locally through the local identity provider on 2026-12-08; the live runs are not repeated yet |
 
 ## The upstream sample's README
 
