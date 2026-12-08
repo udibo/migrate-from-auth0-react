@@ -43,7 +43,7 @@ export const ExternalApiComponent = () => {
 
       const response = await fetch(`${apiOrigin}/api/external`, {
         headers: {
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${token.expose()}`,
         },
       });
 

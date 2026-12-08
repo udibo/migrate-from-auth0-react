@@ -29,7 +29,7 @@ describe("The ExternalApi component", () => {
       login: jest.fn(),
     });
     useDirectClient.mockReturnValue({
-      getAccessToken: jest.fn(() => Promise.resolve("access-token")),
+      getAccessToken: jest.fn(() => Promise.resolve({ expose: () => "access-token" })),
       login: jest.fn(),
     });
   });

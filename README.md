@@ -68,7 +68,7 @@ because they are the baseline it is compared with:
 ## Step 1: @udibo/oauth2, still signing in through Auth0
 
 Step 1 replaces `@auth0/auth0-react` with
-[`@udibo/oauth2`](https://github.com/udibo/oauth2) 0.99.2 and changes nothing
+[`@udibo/oauth2`](https://github.com/udibo/oauth2) 0.114.2 and changes nothing
 at Auth0: the same application, API, user and settings as step 0. It is the
 first half of the switch: the app now runs on a provider-neutral OAuth2
 client, so step 2 can move it to Udibo by changing configuration.
@@ -81,7 +81,7 @@ client, so step 2 can move it to Udibo by changing configuration.
 | The SDK completes the sign-in on whichever page Auth0 returns to | The home route renders `<OAuth2Callback>` when it carries `code` (or `error`) and `state`, then navigates to where the sign-in started |
 | `useAuth0()` | `useOAuth2()` for the user, `isLoading`, `error`, `login` and `logout`; `useDirectClient()` for the access token |
 | `withAuthenticationRequired(Component)` | `<RequireAuth fallback={<Loading />}>` around the component |
-| `getAccessTokenSilently()` | `client.getAccessToken()` |
+| `getAccessTokenSilently()` | `client.getAccessToken()`, which returns a `Secret`: read it with `expose()` where it goes in the `Authorization` header |
 | `loginWithPopup()` and `getAccessTokenWithPopup()` on the API page | A redirect sign-in that comes back to the page (`login({ returnTo })`, and `prompt=consent` for consent): the package has no pop-up flow |
 | `logout({ logoutParams: { returnTo } })` | `logout({ returnTo })`, which sends the browser to the tenant's `end_session_endpoint` (`/oidc/logout`) with `id_token_hint` and `post_logout_redirect_uri` |
 | `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_AUDIENCE` | `OAUTH_ISSUER` (for Auth0, `https://<domain>/`), `OAUTH_CLIENT_ID`, `OAUTH_AUDIENCE`, read by both the app and the API |
@@ -326,7 +326,7 @@ trace includes what each step typed.
 | Step | `@udibo/oauth2` | Node.js | Last live run |
 | --- | --- | --- | --- |
 | 0 | not used | 22, 24 (CI); 26 (locally) | 2026-11-06, [run 42172564187](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42172564187): 6 of 6 passed |
-| 1 | 0.99.2 | 22, 24 (CI); 26 (locally) | 2026-11-08 with 0.51.0, [run 42560839171](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42560839171): 7 of 7 passed. With 0.99.2 the browser tests passed 7 of 7 locally through the local identity provider on 2026-12-05; the live run is not repeated yet |
+| 1 | 0.114.2 | 22, 24 (CI); 26 (locally) | 2026-11-08 with 0.51.0, [run 42560839171](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42560839171): 7 of 7 passed. With 0.114.2 the unit, behaviour and browser tests passed locally through the local identity provider on 2026-12-08; the live run is not repeated yet |
 
 ## The upstream sample's README
 
