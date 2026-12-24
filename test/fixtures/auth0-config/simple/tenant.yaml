@@ -1,0 +1,70 @@
+# A made-up tenant: one single-page app that calls one API.
+actions: []
+clientGrants: []
+clients:
+  - name: Notes
+    app_type: spa
+    callbacks:
+      - https://notes.example.test/callback
+    allowed_logout_urls:
+      - https://notes.example.test/
+    grant_types:
+      - authorization_code
+      - refresh_token
+    is_first_party: true
+    oidc_conformant: true
+    organization_usage: deny
+    token_endpoint_auth_method: none
+    web_origins:
+      - https://notes.example.test
+connections:
+  - name: google-oauth2
+    strategy: google-oauth2
+    enabled_clients:
+      - Notes
+    options:
+      client_id: 1035.apps.example.test
+      client_secret: '##CONNECTIONS_GOOGLE_OAUTH2_CLIENT_SECRET##'
+      email: true
+      profile: true
+      scope:
+        - email
+        - profile
+customDomains: []
+databases:
+  - name: Username-Password-Authentication
+    strategy: auth0
+    enabled_clients:
+      - Notes
+    options:
+      brute_force_protection: true
+      disable_signup: false
+guardianFactors:
+  - name: otp
+    enabled: true
+  - name: sms
+    enabled: false
+guardianPolicies:
+  policies: []
+hooks: []
+organizations: []
+pages: []
+resourceServers:
+  - name: Notes API
+    identifier: https://api.notes.example.test
+    scopes:
+      - value: notes:read
+        description: Read notes
+      - value: notes:write
+        description: Write notes
+    enforce_policies: true
+    signing_alg: RS256
+    token_dialect: access_token_authz
+    token_lifetime: 3600
+roles:
+  - name: Editor
+    permissions:
+      - permission_name: notes:write
+        resource_server_identifier: https://api.notes.example.test
+rules: []
+triggers: {}

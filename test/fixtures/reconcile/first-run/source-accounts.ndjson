@@ -1,0 +1,5 @@
+{"accountId":"acct-sam","issuer":"https://tenant.example.test/","subject":"auth0|sam","email":"sam@example.test","status":"active"}
+{"accountId":"acct-lee","issuer":"https://tenant.example.test/","subject":"auth0|lee","email":"office@example.test","status":"active"}
+{"accountId":"acct-kim","issuer":"https://tenant.example.test/","subject":"auth0|kim","email":"office@example.test","status":"active"}
+{"accountId":"acct-ana","issuer":"https://tenant.example.test/","subject":"google-oauth2|1035","email":"ana@example.test","status":"active","identities":[{"provider":"google","subject":"1035"}]}
+{"accountId":"acct-max","issuer":"https://tenant.example.test/","subject":"auth0|max","email":"max@example.test","status":"suspended"}

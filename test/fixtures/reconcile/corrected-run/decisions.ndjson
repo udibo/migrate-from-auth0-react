@@ -1,0 +1,5 @@
+{"accountId":"acct-sam","issuer":"https://login.example.test","subject":"u-101","decision":"approve"}
+{"accountId":"acct-lee","issuer":"https://login.example.test","subject":"u-102","decision":"approve"}
+{"accountId":"acct-ana","issuer":"https://login.example.test","subject":"u-103","decision":"approve"}
+{"accountId":"acct-max","issuer":"https://login.example.test","subject":"u-104","decision":"approve"}
+{"accountId":"acct-kim","issuer":"https://login.example.test","subject":"u-105","decision":"approve"}

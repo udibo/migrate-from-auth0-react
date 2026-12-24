@@ -19,6 +19,16 @@ exactly what that step changes.
 | `step-3-user-import` | Users imported from Auth0 into Udibo, without passwords |
 | `step-4-password-migration` | Optional, instead of step 3's import: users are imported so that they keep their Auth0 password, which Udibo checks against Auth0 the first time each signs in |
 
+Two commands check your own tenant's move, and need no tenant to try:
+
+- [Assess an Auth0 tenant before a move](docs/assess-auth0-export.md) reads a
+  Deploy CLI export and reports what maps to Udibo, what needs a decision and
+  what blocks the move.
+- [Check accounts and access after a move](docs/reconcile-accounts.md) matches
+  old accounts to new ones and flags access that was lost or gained.
+
+They came after step 4 and are not part of a tagged step.
+
 ## Step 0: the upstream sample
 
 The first commit copies `Sample-01` verbatim; [UPSTREAM.md](UPSTREAM.md)
@@ -753,6 +763,7 @@ filled `.env.local` cannot change what it tests:
 | API refusals | 401 with a `Bearer realm="api"` challenge without a token; 400 for an `Authorization` header that is not Bearer; 404 for any other path |
 | API errors | The refusal carries the stack trace outside production, and not with `NODE_ENV=production` |
 | API CORS | Names only `http://localhost:3000`, or `APP_BASE_URL` when set, whatever origin asks |
+| Migration checks | The export assessment and the account comparison, on the invented tenants and people in `test/fixtures/` |
 | App server | Every path answers with the built page; the built script is served; no Content-Security-Policy |
 
 `npm run test:e2e` builds the app, starts it and the API, and signs in in
