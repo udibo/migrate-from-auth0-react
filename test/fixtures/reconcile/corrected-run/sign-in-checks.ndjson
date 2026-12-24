@@ -1,0 +1,4 @@
+{"issuer":"https://login.example.test","subject":"u-101","result":"succeeded"}
+{"issuer":"https://login.example.test","subject":"u-102","result":"succeeded"}
+{"issuer":"https://login.example.test","subject":"u-103","result":"succeeded"}
+{"issuer":"https://login.example.test","subject":"u-105","result":"succeeded"}

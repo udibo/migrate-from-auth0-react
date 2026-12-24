@@ -1,0 +1,7 @@
+{"accountId":"acct-sam","organization":"north","member":true,"role":"admin"}
+{"accountId":"acct-sam","organization":"south","member":false}
+{"accountId":"acct-lee","organization":"south","member":true,"role":"member"}
+{"accountId":"acct-lee","organization":"north","member":false}
+{"accountId":"acct-kim","organization":"north","member":true,"role":"member"}
+{"accountId":"acct-ana","organization":"north","member":true,"role":"member"}
+{"accountId":"acct-ana","organization":"south","member":true,"role":"member"}

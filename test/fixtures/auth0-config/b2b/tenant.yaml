@@ -1,0 +1,186 @@
+# A made-up tenant selling to companies. Every person, secret and address in it
+# is invented, and the tests check that none of the SENTINEL values is printed.
+actions:
+  - name: Block suspended accounts
+    code: ./actions/block-suspended/code.js
+    deployed: true
+    runtime: node22
+    secrets:
+      - name: SENTINEL_SECRET_NAME
+        value: SENTINEL-secret-value
+    supported_triggers:
+      - id: post-login
+        version: v3
+  - name: Notify CRM
+    code: ./actions/notify-crm/code.js
+    deployed: true
+    supported_triggers:
+      - id: post-login
+        version: v3
+  - name: Welcome email
+    code: ./actions/welcome/code.js
+    deployed: true
+    supported_triggers:
+      - id: post-user-registration
+        version: v2
+  - name: Missing code
+    code: ./actions/missing/code.js
+    deployed: true
+    supported_triggers:
+      - id: pre-user-registration
+        version: v2
+clientGrants:
+  - client_id: Nightly export
+    audience: https://api.track.example.test/
+    scope:
+      - read:projects
+  - client_id: Deleted service
+    audience: https://api.track.example.test/
+    scope: []
+clients:
+  - name: Tracker
+    app_type: regular_web
+    callbacks:
+      - https://track.example.test/callback
+      - http://localhost:3000/callback
+      - https://*.preview.example.test/callback
+      - https://{organization_name}.track.example.test/callback
+      - https://sentinel-user:SENTINEL-password@track.example.test/callback?key=SENTINEL-query
+    client_metadata:
+      owner: sentinel.person@example.test
+    grant_types:
+      - authorization_code
+      - implicit
+      - refresh_token
+      - client_credentials
+    jwt_configuration:
+      alg: HS256
+    organization_require_behavior: pre_login_prompt
+    organization_usage: require
+    refresh_token:
+      rotation_type: non-rotating
+      expiration_type: non-expiring
+      infinite_idle_token_lifetime: true
+    token_endpoint_auth_method: client_secret_post
+    brand_new_setting: true
+  - name: Legacy portal
+    app_type: regular_web
+    addons:
+      samlp:
+        audience: https://portal.example.test
+    callbacks:
+      - https://portal.example.test/saml
+    grant_types:
+      - password
+  - name: Nightly export
+    app_type: non_interactive
+    grant_types:
+      - client_credentials
+connections:
+  - name: sentinel-customer-saml
+    strategy: samlp
+    enabled_clients:
+      - Tracker
+    options:
+      signInEndpoint: https://sentinel-customer.example.test/sso
+      signingCert: SENTINELCERTIFICATE
+  - name: sentinel-customer-okta
+    strategy: okta
+    enabled_clients:
+      - Tracker
+      - Renamed app
+    options:
+      client_id: 0oa1
+      client_secret: SENTINEL-client-secret
+      domain_aliases:
+        - sentinel-customer.example.test
+    scim_configuration:
+      user_id_attribute: externalId
+      mapping:
+        - scim: userName
+          auth0: preferred_username
+  - name: sms
+    strategy: sms
+    options:
+      twilio_token: SENTINEL-twilio-token
+  - name: future
+    strategy: quantum-handshake
+customDomains:
+  - domain: login.track.example.test
+    type: auth0_managed_certs
+databases:
+  - name: legacy-users
+    strategy: auth0
+    enabled_clients:
+      - Tracker
+    options:
+      customScripts:
+        login: ./databases/legacy-users/login.js
+      enabledDatabaseCustomization: true
+      import_mode: true
+guardianFactors:
+  - name: sms
+    enabled: true
+  - name: otp
+    enabled: true
+guardianPolicies:
+  policies:
+    - confidence-score
+organizations:
+  - name: sentinel-north
+    display_name: Sentinel North Ltd
+    connections:
+      - name: sentinel-customer-saml
+        assign_membership_on_login: true
+  - name: sentinel_south
+    connections:
+      - name: sentinel-customer-okta
+      - name: sentinel-removed-connection
+        assign_membership_on_login: false
+pages:
+  - name: login
+    enabled: true
+    html: ./pages/login.html
+resourceServers:
+  - name: Tracker API
+    identifier: https://api.track.example.test/
+    scopes:
+      - value: read:projects
+      - value: Admin Everything
+    enforce_policies: false
+    signing_alg: '##TRACKER_SIGNING_ALG##'
+    token_lifetime: 172800
+rules:
+  - name: Require verified email
+    enabled: true
+    script: ./rules/Require verified email.js
+  - name: Old rule
+    enabled: false
+    script: ./rules/Old rule.js
+networkACLs:
+  - description: SENTINEL description
+    active: true
+    priority: 1
+    rule:
+      action:
+        block: true
+      match:
+        ipv4_cidrs:
+          - 203.0.113.0/24
+      scope: tenant
+quantumSettings:
+  mode: SENTINEL-mode
+triggers:
+  post-login:
+    - action_name: Block suspended accounts
+      display_name: Block suspended accounts
+    - action_name: Notify CRM
+      display_name: Notify CRM
+    - action_name: Renamed Action
+      display_name: Renamed Action
+  post-user-registration:
+    - action_name: Welcome email
+      display_name: Welcome email
+  pre-user-registration:
+    - action_name: Missing code
+      display_name: Missing code

@@ -1,0 +1,5 @@
+{"issuer":"https://login.example.test","subject":"u-101","organization":"north","resource":"project-1","action":"write","result":"deny"}
+{"issuer":"https://login.example.test","subject":"u-101","organization":"south","resource":"project-2","action":"read","result":"deny"}
+{"issuer":"https://login.example.test","subject":"u-102","organization":"south","resource":"project-2","action":"read","result":"allow"}
+{"issuer":"https://login.example.test","subject":"u-102","organization":"north","resource":"project-1","action":"read","result":"allow"}
+{"issuer":"https://login.example.test","subject":"u-103","organization":"north","resource":"project-1","action":"read","result":"unknown"}

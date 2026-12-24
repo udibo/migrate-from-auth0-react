@@ -33,3 +33,7 @@ auth_config.json
 # User exports and import files hold personal data; never commit them
 *.ndjson
 *.ndjson.partial
+!/test/fixtures/**/*.ndjson
+
+# The Auth0 export and account files the migration checks read
+/migration

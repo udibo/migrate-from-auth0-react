@@ -1,0 +1,6 @@
+{"accountId":"acct-sam","organization":"north","resource":"project-1","action":"write","result":"allow"}
+{"accountId":"acct-sam","organization":"south","resource":"project-2","action":"read","result":"deny"}
+{"accountId":"acct-lee","organization":"south","resource":"project-2","action":"read","result":"allow"}
+{"accountId":"acct-kim","organization":"north","resource":"project-1","action":"read","result":"allow"}
+{"accountId":"acct-ana","organization":"north","resource":"project-1","action":"read","result":"allow"}
+{"accountId":"acct-lee","organization":"north","resource":"project-1","action":"read","result":"deny"}

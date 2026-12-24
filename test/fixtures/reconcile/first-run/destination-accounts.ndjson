@@ -1,0 +1,4 @@
+{"issuer":"https://login.example.test","subject":"u-101","previousIssuer":"https://tenant.example.test/","previousSubject":"auth0|sam","email":"sam@example.test","status":"active"}
+{"issuer":"https://login.example.test","subject":"u-102","accountId":"acct-lee","email":"office@example.test","status":"active"}
+{"issuer":"https://login.example.test","subject":"u-103","email":"ana@example.test","status":"active","identities":[{"provider":"google","subject":"1035"}]}
+{"issuer":"https://login.example.test","subject":"u-104","accountId":"acct-max","status":"suspended"}

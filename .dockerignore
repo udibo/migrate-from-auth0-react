@@ -18,3 +18,8 @@ README.md
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# User exports, import files and migration checks hold personal data
+*.ndjson
+*.ndjson.partial
+/migration
