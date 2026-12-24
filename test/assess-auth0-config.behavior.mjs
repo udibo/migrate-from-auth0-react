@@ -155,7 +155,121 @@ describe("what the report leaves out", () => {
   test("printed text drops addresses, token-like strings and control characters", () => {
     assert.equal(safeText("Ada ada@example.test\u001b[2J"), "Ada [email removed] [2J");
     assert.equal(safeText("key sk1live2abcdefghijklmnopqrstuv"), "key [removed]");
+    assert.equal(safeText("sk_live_abcdefghijklmnop eyJhbGciOiJIUzI1NiJ9 +1 (555) 010-01234"), "[removed] [removed] [number removed]");
     assert.equal(safeUrl("https://ada:pw@app.example.test/cb?code=1#x"), "https://app.example.test/cb (query or fragment removed)");
+    assert.equal(safeUrl("com.example.app:/callback?code=hunter2"), "com.example.app:/callback (query or fragment removed)");
+    assert.equal(safeUrl("app.example.test/cb?token=hunter2"), "app.example.test/cb (query or fragment removed)");
+    assert.equal(safeUrl("https://ada:p/w@app.example.test/cb"), "https://[address removed]");
+    assert.doesNotMatch(safeUrl("https://app.example.test/cb/ada%40example.test"), /ada/);
+  });
+});
+
+describe("one setting at a time", () => {
+  const assessText = (yaml) => assess(write(yaml));
+  const status = (report, label, pattern) => {
+    const found = entry(report, label).checks.find(({ reason }) => pattern.test(reason));
+    assert.ok(found, `${label} has no finding ${pattern}: ${reasons(report, label)}`);
+    return found.status;
+  };
+  const client = (yaml) => assessText(`clients:\n  - {name: App, app_type: spa, ${yaml}}\n`);
+  const connection = (yaml) => assessText(`connections:\n  - {name: c, ${yaml}}\n`);
+  const database = (yaml) => assessText(`databases:\n  - {name: d, strategy: auth0, options: {${yaml}}}\n`);
+  const action = (code, rest = "") => {
+    fs.writeFileSync(join(dir, "code.js"), code);
+    return assessText(`actions:\n  - {name: A, code: ./code.js, ${rest} supported_triggers: [{id: post-login, version: v3}]}\ntriggers:\n  post-login: [{action_name: A}]\n`);
+  };
+
+  for (const [name, yaml, expected, pattern] of [
+    ["the implicit grant", "grant_types: [implicit]", "decide", /implicit grant/],
+    ["the password grant", "grant_types: [password]", "blocks", /password grant/],
+    ["a wildcard callback", "callbacks: ['https://*.example.test/cb']", "decide", /Wildcards/],
+    ["a plain http callback", "callbacks: ['http://localhost:3000']", "decide", /Plain http/],
+    ["a placeholder in a callback", "callbacks: ['https://{organization_name}.example.test/cb']", "decide", /placeholder/],
+    ["HS256 ID tokens", "jwt_configuration: {alg: HS256}", "decide", /client secret \(HS256\)/],
+    ["a local browser origin", "callbacks: ['https://app.example.test'], web_origins: ['http://localhost:5173']", "decide", /plain http origin/],
+    ["an https browser origin", "callbacks: ['https://app.example.test'], web_origins: ['https://www.example.test']", "maps", /Add as allowed origins/],
+    ["an unknown setting that is off", "future_protection: false", "unknown", /future_protection/],
+    ["a refresh lifetime the export replaced", "grant_types: [refresh_token], refresh_token: {token_lifetime: '##TTL##'}", "unknown", /token_lifetime/],
+  ]) {
+    test(`${name} is reported as ${expected}`, () => assert.equal(status(client(yaml), "Application “App”", pattern), expected));
+  }
+
+  for (const [name, yaml, label, expected, pattern] of [
+    ["a texted code", "strategy: sms", "Connection of type sms", "blocks", /texted code/],
+    ["directory provisioning", "strategy: oidc, scim_configuration: {mapping: [1]}", "Connection of type oidc", "blocks", /directory creates/],
+    ["an unknown connection option", "strategy: oidc, options: {brand_new: 1}", "Connection of type oidc", "unknown", /brand_new/],
+    ["extra scopes at an OpenID Connect provider", "strategy: oidc, options: {scope: openid groups}", "Connection of type oidc", "decide", /more than a profile/],
+    ["an ID token taken through the browser", "strategy: oidc, options: {type: front_channel}", "Connection of type oidc", "decide", /through the browser/],
+    ["code that reads the profile", "strategy: oidc, options: {scripts: {fetchUserProfile: x}}", "Connection of type oidc", "unknown", /your own code/],
+  ]) {
+    test(`${name} is reported as ${expected}`, () => assert.equal(status(connection(yaml), label, pattern), expected));
+  }
+
+  for (const [name, yaml, expected, pattern] of [
+    ["a shared email address", "attributes: {email: {unique: false}}", "decide", /same email address/],
+    ["sign-in without an email address", "attributes: {email: {identifier: {active: false}}}", "decide", /don't sign in with their email/],
+    ["username sign-in", "attributes: {username: {identifier: {active: true}}}", "maps", /allow usernames/],
+    ["passwords turned off", "authentication_methods: {password: {enabled: false}}", "decide", /Password sign-in is turned off/],
+    ["an unknown sign-in method", "authentication_methods: {future_method: {enabled: true}}", "unknown", /future_method/],
+    ["an unknown option", "brand_new: 1", "unknown", /brand_new/],
+  ]) {
+    test(`${name} in a database is reported as ${expected}`, () => assert.equal(status(database(yaml), "Database connection", pattern), expected));
+  }
+
+  test("a scope name two APIs share is never mapped directly, nor is a role that holds it", () => {
+    const report = assessText(`resourceServers:
+  - {name: Billing, identifier: 'https://billing.example.test', scopes: [{value: admin}, {value: 'read:bills'}]}
+  - {name: HR, identifier: 'https://hr.example.test', scopes: [{value: admin}]}
+roles:
+  - {name: Billing admin, permissions: [{permission_name: admin, resource_server_identifier: 'https://billing.example.test'}]}
+`);
+    for (const api of ["API “Billing”", "API “HR”"]) {
+      assert.equal(status(report, api, /would give access to both APIs/), "decide");
+      assert.doesNotMatch(reasons(report, api, "maps"), /admin/);
+    }
+    assert.equal(entry(report, "Role “Billing admin”").status, "decide");
+  });
+
+  test("a role's permission that no API in the export defines is unresolved", () => {
+    const report = assessText("resourceServers: [{name: A, identifier: 'https://a.example.test', scopes: [{value: read}]}]\nroles: [{name: R, permissions: [{permission_name: ghost, resource_server_identifier: 'https://a.example.test'}, {permission_name: read, resource_server_identifier: 'https://gone.example.test'}]}]\n");
+    assert.match(reasons(report, "Role “R”", "unknown"), /2 permissions it holds are not among/);
+  });
+
+  test("more than 500 different scopes block the move, and shared names count once", () => {
+    const api = (name, prefix, number) => `  - {name: ${name}, identifier: 'https://${name}.example.test', scopes: [${Array.from({ length: number }, (_, index) => `{value: ${prefix}${index}}`)}]}\n`;
+    assert.equal(entry(assessText(`resourceServers:\n${api("a", "x", 300)}${api("b", "y", 201)}`), "All APIs together").status, "blocks");
+    assert.throws(() => entry(assessText(`resourceServers:\n${api("a", "x", 300)}${api("b", "x", 300)}`), "All APIs together"));
+  });
+
+  for (const [name, code] of [["access.deny", "api.access.deny('x')"], ["rejected.deny", "api.rejected.deny('x')"], ["a thrown error", "throw new Error('x')"], ["a rule's callback error", "callback(new Error('x'))"]]) {
+    test(`${name} counts as a refusal`, () => assert.equal(entry(action(code), "Action “A”").status, "blocks"));
+  }
+
+  test("code that changes tokens, and changes that aren't deployed, need a decision", () => {
+    const report = action("api.idToken.setCustomClaim('a', 1)", "deployed: false,");
+    assert.equal(status(report, "Action “A”", /change tokens/), "decide");
+    assert.equal(status(report, "Action “A”", /not deployed/), "decide");
+  });
+
+  test("an Action is called unused only when every trigger could be read", () => {
+    fs.writeFileSync(join(dir, "code.js"), "api.access.deny('x')");
+    const withTriggers = (triggers) => reasons(assessText(`actions: [{name: A, code: ./code.js, supported_triggers: [{id: post-login}]}]\ntriggers: ${triggers}\n`), "Action “A”");
+    assert.match(withTriggers("{post-login: []}"), /No trigger in the export runs it/);
+    for (const triggers of ["[x]", "{post-login: [{name: A}]}", "{post-login: A}"]) assert.doesNotMatch(withTriggers(triggers), /No trigger/, triggers);
+  });
+
+  test("an organization's connection settings stay visible", () => {
+    const report = assessText("organizations: [{name: north, connections: [{name: c, is_signup_enabled: true, organization_access_level: full}]}]\n");
+    assert.equal(status(report, "Organization 1", /sign up through this organization/), "decide");
+    assert.equal(status(report, "Organization 1", /organization_access_level/), "unknown");
+  });
+
+  test("an unknown second factor policy isn't described", () => {
+    assert.equal(entry(assessText("guardianPolicies: {policies: [never-heard-of]}\n"), "Second factor policy").status, "unknown");
+  });
+
+  test("a file the export includes by tag stays visible", () => {
+    assert.equal(status(assessText("clients: !include other.yaml\n"), "Included files", /on line 1/), "unknown");
   });
 });
 

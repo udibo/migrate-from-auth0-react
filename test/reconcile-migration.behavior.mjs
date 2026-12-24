@@ -103,7 +103,7 @@ describe("matching accounts", () => {
   test("two accounts can't map to one new identity, even when both are approved", () => {
     const records = {
       source: [oldAccount("a"), oldAccount("b")],
-      destination: [newAccount("1", { accountId: "a" })],
+      destination: [newAccount("1")],
       decisions: [decide("a", "1"), decide("b", "1")],
     };
     assert.deepEqual([stateOf(records, "a"), stateOf(records, "b")], ["destination_shared", "destination_shared"]);
@@ -131,19 +131,30 @@ describe("matching accounts", () => {
     assert.deepEqual(reconcile(records).people.map(({ state }) => state), ["missing", "import_skipped", "import_refused", "import_left_out"]);
   });
 
-  test("a new account that matches nobody keeps the run from clearing", () => {
-    const records = { ...readFolder(CORRECTED_RUN) };
-    assert.equal(isClear(reconcile(records)), true);
-    records.destination = [...records.destination, newAccount("stranger")];
-    assert.equal(isClear(reconcile(records)), false);
+  test("an identifier that names someone else stops a match, approved or not", () => {
+    const wrongAccount = { source: [oldAccount("a")], destination: [newAccount("1", { accountId: "someone-else" })], decisions: [decide("a", "1")] };
+    assert.equal(stateOf(wrongAccount), "identifiers_disagree");
+    const wrongPrevious = { source: [oldAccount("a")], destination: [newAccount("1", { accountId: "a", previousIssuer: OLD, previousSubject: "auth0|b" })] };
+    assert.equal(stateOf(wrongPrevious), "identifiers_disagree");
+    assert.equal(stateOf({ ...wrongPrevious, decisions: [decide("a", "1")] }), "identifiers_disagree");
+  });
+
+  test("an account can't be both matched and refused by the import, but one the import skipped can match the account it met", () => {
+    const records = { source: [oldAccount("a")], destination: [newAccount("1", { accountId: "a" })], decisions: [decide("a", "1")] };
+    assert.equal(stateOf({ ...records, skipped: [{ accountId: "a", reason: "refused" }] }), "matched_but_not_imported");
+    assert.equal(stateOf({ ...records, skipped: [{ accountId: "a", reason: "skipped" }] }), "mapped");
+  });
+
+  test("reasons for not importing an account that disagree settle nothing", () => {
+    assert.equal(stateOf({ source: [oldAccount("a")], destination: [], skipped: [{ accountId: "a", reason: "left_out" }, { accountId: "a", reason: "refused" }] }), "import_reasons_conflict");
   });
 });
 
 describe("whether a mapped person can sign in", () => {
-  const signIn = ({ before = "active", after = "active", results = [] }) =>
+  const signIn = ({ after = "active", results = [], ...rest }) =>
     person(
       reconcile({
-        source: [oldAccount("a", { status: before })],
+        source: [oldAccount("a", "before" in rest ? { status: rest.before } : {})],
         destination: [newAccount("1", { accountId: "a", status: after })],
         decisions: [decide("a", "1")],
         signIns: results.map((result) => ({ issuer: NEW, subject: "1", result })),
@@ -167,6 +178,11 @@ describe("whether a mapped person can sign in", () => {
   test("someone suspended before the move and active after it is flagged, whether or not they have signed in", () => {
     assert.equal(signIn({ before: "suspended" }), "restored_by_the_move");
     assert.equal(signIn({ before: "suspended", results: ["succeeded"] }), "restored_by_the_move");
+  });
+
+  test("a sign-in doesn't confirm someone whose status before the move is unknown", () => {
+    assert.equal(signIn({ before: "unknown", results: ["succeeded"] }), "unknown_before");
+    assert.equal(signIn({ before: undefined, results: ["succeeded"] }), "unknown_before");
   });
 
   test("checks that disagree settle nothing", () => {
@@ -196,6 +212,12 @@ describe("comparing access", () => {
     assert.deepEqual(access(["allow"], ["allow", "deny"]), [["unresolved", "results_conflict"]]);
     assert.deepEqual(access(["allow", "deny"], ["allow"]), [["unresolved", "expected_answers_conflict"]]);
     assert.deepEqual(access(["allow"], []), [["unresolved", "result_missing"]]);
+    assert.deepEqual(access([], ["unknown"]), [["unresolved", "result_unknown"]]);
+    assert.deepEqual(access([], ["allow", "deny"]), [["unresolved", "results_conflict"]]);
+  });
+
+  test("a refusal you listed no expectation for is unresolved, since it may be access lost", () => {
+    assert.deepEqual(access([], ["deny"]), [["unresolved", "refused_without_expectation"]]);
   });
 
   test("a result for an identity with no approved match is unresolved", () => {
@@ -216,7 +238,52 @@ describe("comparing access", () => {
     for (const { name } of [FILES.source, FILES.destination, FILES.decisions, FILES.signIns]) fs.copyFileSync(join(CORRECTED_RUN, name), join(dir, name));
     const { status, stdout } = run(dir);
     assert.equal(status, 3);
-    assert.equal(stdout.match(/Not compared: supply/g).length, 2);
+    assert.equal(stdout.match(/Not compared: list what you expect/g).length, 2);
+  });
+});
+
+describe("what keeps a run from clearing", () => {
+  const without = (list, index) => list.filter((_, position) => position !== index);
+  const change = (list, index, fields) => list.map((record, position) => (position === index ? { ...record, ...fields } : record));
+  const add = (list, record) => [...(list ?? []), record];
+  const cases = {
+    "an empty source file": (r) => ({ ...r, source: [], destination: [], decisions: [], signIns: [] }),
+    "an account with no approval": (r) => ({ ...r, decisions: without(r.decisions, 0) }),
+    "a second approval for one account": (r) => ({ ...r, decisions: add(r.decisions, decide("acct-max", "u-101")) }),
+    "a repeated new identity": (r) => ({ ...r, destination: add(r.destination, r.destination[3]) }),
+    "a new account that matches nobody": (r) => ({ ...r, destination: add(r.destination, newAccount("stranger")) }),
+    "a decision about an unknown account": (r) => ({ ...r, decisions: add(r.decisions, decide("nobody", "u-1", "reject")) }),
+    "an import result for an unknown account": (r) => ({ ...r, skipped: [{ accountId: "nobody", reason: "refused" }] }),
+    "a sign-in check for an unknown identity": (r) => ({ ...r, signIns: add(r.signIns, { issuer: NEW, subject: "stranger", result: "succeeded" }) }),
+    "an account the import refused": (r) => ({ ...r, source: add(r.source, oldAccount("extra")), skipped: [{ accountId: "extra", reason: "refused" }] }),
+    "an account the import skipped": (r) => ({ ...r, source: add(r.source, oldAccount("extra")), skipped: [{ accountId: "extra", reason: "skipped" }] }),
+    "a failed sign-in": (r) => ({ ...r, signIns: change(r.signIns, 0, { result: "failed" }) }),
+    "a sign-in nobody checked": (r) => ({ ...r, signIns: without(r.signIns, 0) }),
+    "someone newly suspended": (r) => ({ ...r, destination: change(r.destination, 0, { status: "suspended" }), signIns: without(r.signIns, 0) }),
+    "a lost membership": (r) => ({ ...r, observedMembers: change(r.observedMembers, 0, { member: false }) }),
+    "a gained membership": (r) => ({ ...r, observedMembers: change(r.observedMembers, 1, { member: true }) }),
+    "a changed role": (r) => ({ ...r, observedMembers: change(r.observedMembers, 0, { role: "member" }) }),
+    "a missing membership result": (r) => ({ ...r, observedMembers: without(r.observedMembers, 0) }),
+    "lost access": (r) => ({ ...r, observedAccess: change(r.observedAccess, 0, { result: "deny" }) }),
+    "gained access": (r) => ({ ...r, observedAccess: change(r.observedAccess, 1, { result: "allow" }) }),
+    "a missing access result": (r) => ({ ...r, observedAccess: without(r.observedAccess, 0) }),
+    "empty membership files": (r) => ({ ...r, expectedMembers: [], observedMembers: [] }),
+    "empty access files": (r) => ({ ...r, expectedAccess: [], observedAccess: [] }),
+    "refusals with no expectations": (r) => ({ ...r, expectedAccess: undefined, observedAccess: r.observedAccess.map((record) => ({ ...record, result: "deny" })) }),
+  };
+
+  test("the corrected run clears, with one account left out of the import too", () => {
+    const records = readFolder(CORRECTED_RUN);
+    assert.equal(isClear(reconcile(records)), true);
+    assert.equal(isClear(reconcile({ ...records, source: add(records.source, oldAccount("extra")), skipped: [{ accountId: "extra", reason: "left_out" }] })), true);
+  });
+
+  for (const [name, breakIt] of Object.entries(cases)) {
+    test(name, () => assert.equal(isClear(reconcile(breakIt(readFolder(CORRECTED_RUN)))), false));
+  }
+
+  test("the summary counts matched people no expectation is about", () => {
+    assert.match(run(CORRECTED_RUN).stdout, /you listed no expected membership or access: 1/);
   });
 });
 

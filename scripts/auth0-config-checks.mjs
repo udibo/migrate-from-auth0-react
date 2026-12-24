@@ -78,6 +78,9 @@ function isEmpty(value) {
   return typeof value === "object" && !(value instanceof Date) && Object.keys(value).length === 0;
 }
 
+/** The settings of `value` that `assessed` doesn't name. One set to false is included, since a check may be on by default. */
+const unassessed = (value, assessed) => Object.keys(value).filter((key) => !assessed.includes(key) && (value[key] === false || !isEmpty(value[key]))).map(settingName).sort();
+
 const count = (number, noun, plural = `${noun}s`) => `${number} ${number === 1 ? noun : plural}`;
 const names = (values) => values.map((value) => `“${value}”`).join(", ");
 
@@ -121,9 +124,9 @@ class Entry {
 
   /** Reports the settings no check looked at, so none is dropped in silence. */
   reportUnread() {
-    const unread = Object.keys(this.#value).filter((key) => !this.#read.has(key) && !isEmpty(this.#value[key]));
+    const unread = unassessed(this.#value, [...this.#read]);
     if (unread.length === 0) return;
-    this.add("unknown", `Not assessed: ${unread.map(settingName).sort().join(", ")}.`, { next: "Find out what relies on each of these settings before the move." });
+    this.add("unknown", `Not assessed: ${unread.join(", ")}.`, { next: "Find out what relies on each of these settings before the move." });
   }
 }
 
@@ -267,11 +270,9 @@ function checkRefreshTokens(entry, settings) {
   if (settings.expiration_type === "expiring" && settings.infinite_token_lifetime !== true && typeof total === "number" && total > 365 * DAY) {
     entry.add("decide", "Refreshes can last for more than the 365 days Udibo's longest cap allows.", { next: "Choose a cap up to 365 days, or none.", guide: GUIDES.lifetimes });
   }
-  const unread = Object.keys(settings).filter(
-    (key) =>
-      !["rotation_type", "expiration_type", "leeway", "token_lifetime", "infinite_token_lifetime", "idle_token_lifetime", "infinite_idle_token_lifetime"].includes(key) && !isEmpty(settings[key]),
-  );
-  if (unread.length > 0) entry.add("unknown", `Refresh token settings not assessed: ${unread.map(settingName).sort().join(", ")}.`, { next: "Find out what relies on them." });
+  const unread = unassessed(settings, ["rotation_type", "expiration_type", "leeway", "token_lifetime", "infinite_token_lifetime", "idle_token_lifetime", "infinite_idle_token_lifetime"]);
+  for (const key of ["token_lifetime", "idle_token_lifetime"]) if (!isEmpty(settings[key]) && typeof settings[key] !== "number") unread.push(key);
+  if (unread.length > 0) entry.add("unknown", `Refresh token settings not assessed: ${unread.join(", ")}.`, { next: "Find out what relies on them." });
 }
 
 function checkApplications(report) {
@@ -309,8 +310,19 @@ function checkApplications(report) {
       const extra = origins.filter((origin) => !callbackOrigins.has(origin.replace(/\/$/, "")));
       if (!isPublic) entry.add("decide", "It lists browser origins, which Udibo accepts only on a public application.", { next: "Check whether a page calls the token endpoint. If one does, register that page as a public application.", guide: GUIDES.allowedOrigins });
       else if (extra.length === 0) entry.add("maps", "Its browser origins are the origins of its callbacks, which need no separate setting.", { guide: GUIDES.allowedOrigins });
-      else if (extra.some((origin) => /[*{}]/.test(origin))) entry.add("decide", `Allowed origins take no wildcard or placeholder: ${extra.map(safeUrl).join(", ")}.`, { next: "List each origin in full.", guide: GUIDES.allowedOrigins });
-      else entry.add("maps", `Add as allowed origins, with no path or trailing slash: ${extra.map(safeUrl).join(", ")}.`, { guide: GUIDES.allowedOrigins });
+      else {
+        const kinds = Map.groupBy(extra, (origin) => {
+          const kind = classifyUrl(origin, { signOut: true });
+          return kind === "maps" && !origin.startsWith("https:") ? "development" : kind;
+        });
+        for (const [kind, list] of kinds) {
+          const shown = list.map(safeUrl).join(", ");
+          if (kind === "maps") entry.add("maps", `Add as allowed origins, with no path or trailing slash: ${shown}.`, { guide: GUIDES.allowedOrigins });
+          else if (kind === "development") entry.add("decide", `A plain http origin is accepted only on a Development application: ${shown}.`, { next: "Register a separate Development application for local addresses.", guide: GUIDES.allowedOrigins });
+          else if (kind === "wildcard" || kind === "placeholder") entry.add("decide", `Allowed origins take no wildcard or placeholder: ${shown}.`, { next: "List each origin in full.", guide: GUIDES.allowedOrigins });
+          else entry.add("decide", `Udibo refuses this form of origin: ${shown}.`, { next: "Give the scheme, host and port of an https page.", guide: GUIDES.allowedOrigins });
+        }
+      }
     }
 
     const grants = entry.read("grant_types", "texts");
@@ -371,9 +383,14 @@ function checkWhoSignsIn(entry) {
 const PERMISSION_KEY = /^[a-z][a-z0-9.:_-]{0,119}$/;
 const MAX_PERMISSIONS = 500;
 
+const scopeNames = (api) => (Array.isArray(api?.scopes) ? api.scopes : []).map((scope) => scope?.value ?? scope?.name);
+
 function checkApis(report) {
   const title = "APIs, audiences and scopes";
-  let permissions = 0;
+  const scopesByApi = new Map((Array.isArray(report.config.sections.resourceServers) ? report.config.sections.resourceServers : []).filter(isRecord).map((api) => [api.identifier, new Set(scopeNames(api))]));
+  const uses = Map.groupBy([...scopesByApi.values()].flatMap((scopes) => [...scopes]), (scope) => scope);
+  const isShared = (scope) => (uses.get(scope)?.length ?? 0) > 1;
+  const permissions = new Set();
   for (const [index, api] of report.list("resourceServers", title).entries()) {
     const entry = report.entry(title, `API ${names([safeText(api?.name ?? "unnamed")])}`, ["resourceServers", index], api);
     entry.ignore("name", "skip_consent_for_verifiable_first_party_clients", "allow_offline_access", "client_id");
@@ -390,10 +407,12 @@ function checkApis(report) {
       entry.add("decide", "A Udibo application has one audience, and this one can't be a protected resource because it is not a plain https URL.", { next: "Check that no application that calls this API also calls another.", guide: GUIDES.protectedResources });
     }
 
-    const scopes = (entry.read("scopes", "records") ?? []).map((scope) => scope.value ?? scope.name);
+    const scopes = scopeNames({ scopes: entry.read("scopes", "records") });
     const valid = scopes.filter((scope) => typeof scope === "string" && PERMISSION_KEY.test(scope));
-    permissions += valid.length;
-    if (valid.length > 0) entry.add("maps", `${count(valid.length, "scope")} can be registered as ${valid.length === 1 ? "a permission" : "permissions"} under the same ${valid.length === 1 ? "name" : "names"}: ${valid.map(safeText).join(", ")}.`, { guide: GUIDES.permissions });
+    for (const scope of valid) permissions.add(scope);
+    const [own, shared] = [valid.filter((scope) => !isShared(scope)), valid.filter(isShared)];
+    if (own.length > 0) entry.add("maps", `${count(own.length, "scope")} can be registered as ${own.length === 1 ? "a permission" : "permissions"} under the same ${own.length === 1 ? "name" : "names"}: ${own.map(safeText).join(", ")}.`, { guide: GUIDES.permissions });
+    if (shared.length > 0) entry.add("decide", `Another API has ${shared.length === 1 ? "a scope" : "scopes"} of the same name: ${shared.map(safeText).join(", ")}. A Udibo permission belongs to the whole tenant, so one name would give access to both APIs.`, { next: "Give each API's permission its own name, and change the API to check it.", guide: GUIDES.permissions });
     if (scopes.length > valid.length) entry.add("decide", `${count(scopes.length - valid.length, "scope")} can't keep ${scopes.length - valid.length === 1 ? "its name" : "their names"}. A Udibo permission starts with a lowercase letter and uses lowercase letters, digits and . : _ -`, { next: "Choose new names, and change the API to check them.", guide: GUIDES.permissions });
     if (scopes.length > 0) entry.add("decide", "Udibo puts what a person may do in the token's permissions claim, not in its scope.", { next: "Change the API to read permissions, and test one request it must refuse.", guide: GUIDES.permissions });
 
@@ -410,7 +429,7 @@ function checkApis(report) {
     if (dialect !== undefined && !["access_token", "access_token_authz", "rfc9068_profile", "rfc9068_profile_authz"].includes(dialect)) entry.add("unknown", `The token profile ${safeText(dialect)} is not one this check knows.`);
     entry.reportUnread();
   }
-  if (permissions > MAX_PERMISSIONS) report.entry(title, "All APIs together").add("blocks", `The APIs define ${permissions} scopes, and a Udibo tenant holds at most ${MAX_PERMISSIONS} permissions.`, { next: "Remove or combine scopes.", guide: GUIDES.permissions });
+  if (permissions.size > MAX_PERMISSIONS) report.entry(title, "All APIs together").add("blocks", `The APIs define ${permissions.size} different scopes, and a Udibo tenant holds at most ${MAX_PERMISSIONS} permissions.`, { next: "Remove or combine scopes.", guide: GUIDES.permissions });
 
   const clients = report.known("clients", "name");
   const audiences = report.known("resourceServers", "identifier");
@@ -439,7 +458,11 @@ function checkApis(report) {
     const entry = report.entry(title, `Role ${names([safeText(role?.name ?? "unnamed")])}`, ["roles", index], role);
     entry.ignore("name", "description", "type");
     const held = entry.read("permissions", "records") ?? [];
-    entry.add("maps", `Create the role with ${count(held.length, "permission")}. Who holds it is not in the export.`, { guide: GUIDES.permissions });
+    const unresolved = held.filter((permission) => !scopesByApi.get(permission.resource_server_identifier)?.has(permission.permission_name));
+    const renamed = held.filter((permission) => !unresolved.includes(permission) && (isShared(permission.permission_name) || !PERMISSION_KEY.test(permission.permission_name)));
+    if (unresolved.length > 0) entry.add("unknown", `${count(unresolved.length, "permission it holds is", "permissions it holds are")} not among the scopes of an API in the export.`, { next: "Find out what each one allows. Udibo refuses a role that names a permission you haven't registered.", guide: GUIDES.permissions });
+    if (renamed.length > 0) entry.add("decide", `${count(renamed.length, "permission it holds needs", "permissions it holds need")} a new name at Udibo.`, { next: "Use the names you choose for its APIs.", guide: GUIDES.permissions });
+    if (unresolved.length + renamed.length === 0) entry.add("maps", `Create the role with ${count(held.length, "permission")}. Who holds it is not in the export.`, { guide: GUIDES.permissions });
     const used = held.map((permission) => permission.resource_server_identifier).filter((identifier) => typeof identifier === "string");
     if (used.length > 0) checkReferences(entry, [...new Set(used)], audiences, "API", "resourceServers");
     entry.reportUnread();
@@ -474,13 +497,12 @@ function checkConnections(report) {
     if (Object.hasOwn(SOCIAL_PRESETS, strategy)) {
       entry.add("maps", `Set up Udibo's ${SOCIAL_PRESETS[strategy]} connector with your own client, and add Udibo's callback at the provider.`, { guide: GUIDES.social });
       if (!options.client_id) entry.add("decide", "The export shows no client ID, so this connection may use Auth0's shared development keys.", { next: "Register your own client at the provider before you import anyone.", guide: GUIDES.social });
-      const extra = [options.scope].flat().filter((scope) => typeof scope === "string" && scope !== "").flatMap((scope) => scope.split(/[\s,]+/)).filter((scope) => !PROFILE_SCOPES.has(scope));
-      if (extra.length > 0) entry.add("decide", "It asks the provider for more than a profile, perhaps to call the provider's API with the person's token.", { next: "Find what uses that token. Your application needs its own way to get one.", guide: GUIDES.social });
     } else if (OIDC_CAPABLE.has(strategy)) {
       entry.add(strategy === "oidc" ? "maps" : "decide", strategy === "oidc" ? "A generic OpenID Connect connector does this, offered to everyone on the tenant." : "Udibo reaches this provider through its generic OpenID Connect connector, offered to everyone on the tenant.", {
         next: "Check the provider's discovery document, and compare the subject it sends with the one Auth0 stored.",
         guide: GUIDES.oidcConnector,
       });
+      if (!isEmpty(options.type) && options.type !== "back_channel") entry.add("decide", "Auth0 takes this provider's ID token through the browser. Udibo's connector exchanges a code from its server.", { next: "Check that the provider allows the authorization code flow, and get a client secret from it.", guide: GUIDES.oidcConnector });
       if (!isEmpty(options.domain_aliases) || !isEmpty(options.tenant_domain)) entry.add("decide", "It sends people to this provider by their email domain. Udibo can't do that until organization single sign-on is available.", { udibo: AWAITING_ROLLOUT, next: "Decide whether a button on the sign-in page is enough until then.", guide: GUIDES.sso });
     } else if (SAML_OR_DIRECTORY.has(strategy)) {
       entry.add("blocks", "It signs people in through SAML, WS-Federation or a directory agent. Udibo connects to OpenID Connect providers only.", { udibo: NOT_OFFERED, next: "Ask whoever runs that identity provider whether it can offer OpenID Connect instead.", guide: GUIDES.saml });
@@ -491,17 +513,19 @@ function checkConnections(report) {
       entry.add("blocks", "It signs people in with a texted code. Udibo doesn't send texts.", { udibo: NOT_OFFERED, next: "Collect and verify an email address for each person before the move.", guide: GUIDES.signIn });
     } else if (OTHER_SOCIAL.has(strategy)) {
       entry.add("decide", "Udibo has no built-in connector for this provider. A generic connector works only if the provider supports OpenID Connect discovery.", { next: "Check the provider's discovery document. Without one, these people need another way to sign in.", guide: GUIDES.oidcConnector });
-      if (!isEmpty(options.scripts)) entry.add("unknown", "It runs your own code to read the person's profile. The code was not assessed.", { next: "Check what the code changes about the profile or the subject." });
     } else {
       entry.add("unknown", "This connection type is not one this check knows.", { next: "Find out who signs in through it, and with which protocol." });
     }
+    const extra = [options.scope].flat().filter((scope) => typeof scope === "string").flatMap((scope) => scope.split(/[\s,]+/)).filter((scope) => scope !== "" && !PROFILE_SCOPES.has(scope));
+    if (extra.length > 0 && strategy !== "email") entry.add("decide", "It asks the provider for more than a profile, perhaps to call the provider's API with the person's token.", { next: "Find what uses that token. Your application needs its own way to get one.", guide: GUIDES.social });
+    if (!isEmpty(options.scripts)) entry.add("unknown", "It runs your own code to read the person's profile. The code was not assessed.", { next: "Check what the code changes about the profile or the subject." });
 
     if (!isEmpty(entry.read("scim_configuration", "record")) || !isEmpty(entry.read("directory_provisioning_configuration", "record"))) {
       entry.add("blocks", "A directory creates and removes these accounts. Udibo has no directory provisioning.", { udibo: NOT_OFFERED, next: "Decide how someone who leaves the company will lose access.", guide: GUIDES.scim });
     }
     const assessed = ["client_id", "client_secret", "app_secret", "scope", "domain_aliases", "tenant_domain", "disable_signup", "scripts", "email", "profile", "name", "brute_force_protection", "issuer", "discovery_url", "authorization_endpoint", "token_endpoint", "userinfo_endpoint", "jwks_uri", "type", "schema_version", "icon_url"];
-    const unread = SAML_OR_DIRECTORY.has(strategy) ? [] : Object.keys(options).filter((key) => !assessed.includes(key) && !isEmpty(options[key]));
-    if (unread.length > 0) entry.add("unknown", `Connection options not assessed: ${unread.map(settingName).sort().join(", ")}.`, { next: "Compare them with the connector's settings.", guide: GUIDES.social });
+    const unread = SAML_OR_DIRECTORY.has(strategy) ? [] : unassessed(options, assessed);
+    if (unread.length > 0) entry.add("unknown", `Connection options not assessed: ${unread.join(", ")}.`, { next: "Compare them with the connector's settings.", guide: GUIDES.social });
     entry.reportUnread();
   }
 }
@@ -526,17 +550,28 @@ function checkDatabase(entry, database, clients) {
   }
   const signUpClosed = options.disable_signup === true;
   entry.add("maps", signUpClosed ? "Close self-serve sign-up." : "Open self-serve sign-up, if you want new people to join by themselves.", { guide: `${GUIDES.signIn}#decide-who-can-create-an-account` });
-  if (options.requires_username === true) entry.add("maps", "Set the login identifier to allow usernames.", { guide: `${GUIDES.signIn}#what-the-login-identifier-controls` });
   const attributes = isRecord(options.attributes) ? options.attributes : {};
   const methods = isRecord(options.authentication_methods) ? options.authentication_methods : {};
+  if (options.requires_username === true || attributes.username?.identifier?.active === true) entry.add("maps", "Set the login identifier to allow usernames.", { guide: `${GUIDES.signIn}#what-the-login-identifier-controls` });
+  if (attributes.email?.unique === false) entry.add("decide", "Two people can have the same email address. A Udibo tenant allows each address once.", { next: "Find the people who share one, and choose an address for each before the import.", guide: `${GUIDES.import}#what-happens-to-each-record` });
+  if (attributes.email?.identifier?.active === false) entry.add("decide", "People don't sign in with their email address.", { next: "Choose a login identifier they know, and check that each person has one.", guide: `${GUIDES.signIn}#what-the-login-identifier-controls` });
+  if (methods.password?.enabled === false) entry.add("decide", "Password sign-in is turned off.", { next: "Turn passwords off at Udibo too, once people have another way in.", guide: GUIDES.signIn });
+  if (Object.values(attributes).some((attribute) => attribute?.profile_required === true || !isEmpty(attribute?.signup) || !isEmpty(attribute?.validation))) entry.add("decide", "It says which details sign-up asks for and checks.", { next: "Compare them with Udibo's sign-up fields.", guide: GUIDES.signUpFields });
+  if (options.mfa?.active === false) entry.add("decide", "The second factor is turned off for this connection. Udibo's policy covers the tenant or an organization.", { next: "Decide which policy these people should have.", guide: `${GUIDES.mfa}#setting-the-policy` });
+  const unknownParts = [
+    ...unassessed(attributes, ["email", "username", "phone_number"]),
+    ...unassessed(methods, ["password", "passkey", "email_otp", "phone_otp"]),
+    ...["attributes", "authentication_methods"].filter((key) => !isEmpty(options[key]) && !isRecord(options[key])),
+  ];
+  if (unknownParts.length > 0) entry.add("unknown", `Sign-in attributes or methods not assessed: ${unknownParts.join(", ")}.`, { next: "Find out who signs in with each." });
   if (attributes.phone_number?.identifier?.active === true || methods.phone_otp?.enabled === true) entry.add("blocks", "People can sign in with a phone number. Udibo has no phone sign-in.", { udibo: NOT_OFFERED, next: "Collect and verify an email address for each person before the move.", guide: GUIDES.signIn });
   if (methods.passkey?.enabled === true) entry.add("decide", "Turn on passkeys. The ones people have at Auth0 don't move.", { next: "Plan another way in for the first sign-in, then have people add a new passkey.", guide: GUIDES.passkeys });
   if (methods.email_otp?.enabled === true) entry.add("maps", "Turn on the emailed code.", { guide: GUIDES.passwordless });
   const passwordRules = ["passwordPolicy", "password_complexity_options", "password_dictionary", "password_history", "password_no_personal_info", "password_options"].filter((key) => !isEmpty(options[key]));
   if (passwordRules.length > 0) entry.add("decide", "It has password rules. Udibo sets its own per tenant.", { next: "Compare them, and set the policy before the first import.", guide: `${GUIDES.accountProtection}#set-the-password-policy` });
-  const assessed = new Set([...passwordRules, "enabledDatabaseCustomization", "customScripts", "import_mode", "disable_signup", "requires_username", "attributes", "authentication_methods", "brute_force_protection", "mfa", "strategy_version", "configuration", "bareConfiguration"]);
-  const unread = Object.keys(options).filter((key) => !assessed.has(key) && !isEmpty(options[key]));
-  if (unread.length > 0) entry.add("unknown", `Connection options not assessed: ${unread.map(settingName).sort().join(", ")}.`, { next: "Find out what relies on them." });
+  const assessed = [...passwordRules, "enabledDatabaseCustomization", "customScripts", "import_mode", "disable_signup", "requires_username", "attributes", "authentication_methods", "brute_force_protection", "mfa", "strategy_version", "configuration", "bareConfiguration"];
+  const unread = unassessed(options, assessed);
+  if (unread.length > 0) entry.add("unknown", `Connection options not assessed: ${unread.join(", ")}.`, { next: "Find out what relies on them." });
   entry.reportUnread();
 }
 
@@ -562,6 +597,9 @@ function checkOrganizations(report) {
     if (attachedNames.some((name) => OIDC_CAPABLE.has(strategies.get(name)))) entry.add("decide", "Its people sign in through their own company's provider. Udibo can only offer that provider to the whole tenant until organization single sign-on is available.", { udibo: AWAITING_ROLLOUT, next: "Decide whether this customer waits, or uses a tenant-wide connector.", guide: GUIDES.sso });
     if (attachedNames.some((name) => SAML_OR_DIRECTORY.has(strategies.get(name)))) entry.add("blocks", "Its people sign in through a SAML or directory connection, which Udibo doesn't have.", { udibo: NOT_OFFERED, next: "Keep this customer on Auth0 until they have another way to sign in.", guide: GUIDES.saml });
     if (attached.some((connection) => connection.assign_membership_on_login === true)) entry.add("decide", "Signing in makes someone a member. Udibo adds a member only through an invitation or your own backend.", { udibo: NOT_OFFERED, next: "Decide who will add new people to this organization.", guide: `${GUIDES.organizations}#inviting-members` });
+    if (attached.some((connection) => connection.is_signup_enabled === true)) entry.add("decide", "New people can sign up through this organization. Udibo's sign-up creates an account in the tenant, not a member.", { next: "Decide who will add new people to this organization.", guide: `${GUIDES.organizations}#inviting-members` });
+    const unread = [...new Set(attached.flatMap((connection) => unassessed(connection, ["name", "connection_id", "connection", "assign_membership_on_login", "is_signup_enabled", "show_as_button"])))];
+    if (unread.length > 0) entry.add("unknown", `Settings of its connections not assessed: ${unread.join(", ")}.`, { next: "Find out what relies on each." });
     if (!isEmpty(entry.read("discovery_domains", "records"))) entry.add("decide", "It is found by email domain at sign-in. Udibo can't do that until organization single sign-on is available.", { udibo: AWAITING_ROLLOUT, next: "Have your application suggest the organization until then.", guide: `${GUIDES.organizations}#can-an-email-domain-choose-the-organization` });
     const machines = (entry.read("client_grants", "records") ?? []).map((grant) => grant.client_id).filter((name) => typeof name === "string");
     if (machines.length > 0) {
@@ -630,13 +668,17 @@ function checkLoginCustomizations(report) {
   const title = "Login customizations";
   const triggers = report.config.sections.triggers;
   const bound = new Map();
+  let allTriggersRead = isRecord(triggers);
   if (isRecord(triggers)) {
     const actions = report.known("actions", "name");
     for (const [trigger, bindings] of Object.entries(triggers)) {
       if (isEmpty(bindings)) continue;
       const entry = report.entry(title, `Trigger ${settingName(trigger)}`, ["triggers", trigger]);
       const used = (Array.isArray(bindings) ? bindings : []).map((binding) => binding?.action_name).filter((name) => typeof name === "string");
-      if (!Array.isArray(bindings) || used.length < bindings.length) entry.add("unknown", "What this trigger runs could not be read.", { next: "Look it up in the Auth0 dashboard." });
+      if (!Array.isArray(bindings) || used.length < bindings.length) {
+        allTriggersRead = false;
+        entry.add("unknown", "What this trigger runs could not be read.", { next: "Look it up in the Auth0 dashboard." });
+      }
       checkReferences(entry, used, actions, "Action", "actions");
       if (used.length > 0) entry.add("decide", `It runs ${count(used.length, "Action")} in order. Each one in the export is assessed below.`, { next: "Check whether a later one relies on an earlier one." });
       for (const name of used) bound.set(name, [...(bound.get(name) ?? []), trigger]);
@@ -652,8 +694,8 @@ function checkLoginCustomizations(report) {
     const supported = (entry.read("supported_triggers", "records") ?? []).map((trigger) => trigger.id);
     const running = bound.get(action?.name);
     if (running === undefined) {
-      if (report.config.sections.triggers) entry.add("decide", "No trigger in the export runs it.", { next: "Confirm that it is unused, then leave it behind." });
-      else entry.add("unknown", "The export has no triggers section, so it doesn't say whether this Action runs.", { next: "Export triggers too." });
+      if (allTriggersRead) entry.add("decide", "No trigger in the export runs it.", { next: "Confirm that it is unused, then leave it behind." });
+      else entry.add("unknown", "The export doesn't say whether this Action runs, because its triggers are missing or unreadable.", { next: "Export triggers too." });
     }
     if (action?.deployed === false) entry.add("decide", "It has changes that are not deployed, so what runs can differ from this code.", { next: "Compare it with the deployed version." });
     for (const trigger of new Set(running ?? supported)) checkLoginCode(entry, trigger, code);
@@ -715,6 +757,7 @@ function checkTenantSettings(report) {
     const entry = report.entry(title, "Second factor policy", ["guardianPolicies"]);
     for (const policy of policies) {
       if (policy === "all-applications") entry.add("maps", "Require two-step sign-in for the tenant.", { guide: `${GUIDES.mfa}#setting-the-policy` });
+      else if (policy !== "confidence-score") entry.add("unknown", "This second factor policy is not one this check knows.", { next: "Look it up in the Auth0 dashboard." });
       else entry.add("decide", "Auth0 asks for a second factor only when a sign-in looks risky. Udibo's policy is off, optional or required.", { next: "Choose a policy, and tell people if they will be asked more often.", guide: `${GUIDES.mfa}#setting-the-policy` });
     }
   }

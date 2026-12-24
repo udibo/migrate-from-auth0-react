@@ -83,8 +83,8 @@ needs a person to read it. The report doesn't translate code or include it.
 The report names applications, APIs, permissions, roles, Actions and Rules, and
 callback addresses. It gives connections and organizations by their line in
 the export, because their names are often your customers'. It leaves out
-secrets, code, and the query of a callback address, and removes email addresses
-and token-like strings from names. Read it before you share it: a name you
+secrets, code, and the query of a callback address, and removes email addresses,
+long numbers and common forms of token from names. Read it before you share it: a name you
 chose can still say something private.
 
 `--json` writes the same report as JSON. The same export always gives the same

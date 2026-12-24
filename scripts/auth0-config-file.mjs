@@ -17,7 +17,9 @@ const MAX_CONFIG_BYTES = 32 * 1024 * 1024;
 const MAX_CODE_BYTES = 2 * 1024 * 1024;
 const MAX_TEXT_LENGTH = 80;
 
-const EMAIL = /[^\s@/:<>"']+@[^\s@/:<>"']+/g;
+const EMAIL = /[^\s@/:<>"']+(?:@|%40)[^\s@/:<>"']+/gi;
+const PHONE = /\+?\d(?:[ ()-]*\d){8,}/g;
+const CREDENTIAL_PREFIX = /\b(?:[srp]k_(?:live|test)_|whsec_|gh[opsur]_|github_pat_|xox[a-z]-|AKIA|eyJ)[A-Za-z0-9_-]{8,}/g;
 const TOKEN_LIKE = /(?=[A-Za-z0-9_+=-]*\d)(?=[A-Za-z0-9_+=-]*[A-Za-z])[A-Za-z0-9_+=-]{24,}/g;
 // Control characters, and the format characters that reorder or hide text.
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
@@ -30,19 +32,24 @@ export function safeText(value) {
     .slice(0, 4096)
     .replace(UNPRINTABLE, " ")
     .replace(EMAIL, "[email removed]")
+    .replace(CREDENTIAL_PREFIX, "[removed]")
     .replace(TOKEN_LIKE, "[removed]")
+    .replace(PHONE, "[number removed]")
     .replace(/[`<>|]/g, " ")
     .trim();
   return text.length > MAX_TEXT_LENGTH ? `${text.slice(0, MAX_TEXT_LENGTH)}…` : text;
 }
 
-/** A URL without its credentials, query or fragment; text that is not a URL is treated as `safeText`. */
+/** A URL without its credentials, query or fragment, whether or not it has a host. */
 export function safeUrl(value) {
-  const match = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)([^?#]*)(.*)$/i.exec(String(value));
-  if (!match) return safeText(value);
-  const [, scheme, authority, pathname, rest] = match;
-  const host = authority.slice(authority.lastIndexOf("@") + 1);
-  return `${safeText(scheme + host + pathname)}${rest ? " (query or fragment removed)" : ""}`;
+  const [, address, rest] = /^([^?#]*)(.*)$/s.exec(String(value));
+  const note = rest ? " (query or fragment removed)" : "";
+  const match = /^([a-z][a-z0-9+.-]*:\/\/)([^/]*)(.*)$/is.exec(address);
+  if (!match) return `${safeText(address)}${note}`;
+  const [, scheme, authority, pathname] = match;
+  // A password holding a slash leaves its "@" in the path, so the host can't be told from it.
+  if (pathname.includes("@")) return `${scheme}[address removed]`;
+  return `${safeText(scheme + authority.slice(authority.lastIndexOf("@") + 1) + pathname)}${note}`;
 }
 
 /** A setting's name as the export spells it, or a stand-in when it is not shaped like one. */
@@ -93,15 +100,17 @@ export function readConfigFile(file) {
   const placeholders = [];
   const unresolvedTags = [];
   const lineAt = (node) => (node?.range ? lineCounter.linePos(node.range[0]).line : undefined);
+  const noteTag = (node) => {
+    if (node.tag && !node.tag.startsWith("tag:yaml.org,2002:")) unresolvedTags.push(lineAt(node));
+  };
   visit(document, {
-    Node(_key, node) {
-      if (node.tag && !node.tag.startsWith("tag:yaml.org,2002:")) unresolvedTags.push(lineAt(node));
-    },
+    Collection: (_key, node) => noteTag(node),
     Pair(_key, pair) {
-      if (isScalar(pair.key) && SECRET_KEY.test(String(pair.key.value))) return visit.SKIP;
+      if (isScalar(pair.key) && SECRET_KEY.test(String(pair.key.value)) && !/lifetime/i.test(String(pair.key.value)) && !isMap(pair.value)) return visit.SKIP;
       return undefined;
     },
     Scalar(key, node) {
+      noteTag(node);
       if (key !== "key" && typeof node.value === "string" && PLACEHOLDER.test(node.value)) placeholders.push(lineAt(node));
     },
   });

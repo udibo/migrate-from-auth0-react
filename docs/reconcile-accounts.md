@@ -23,7 +23,7 @@ npm run reconcile -- test/fixtures/reconcile/corrected-run
 Five people belong to two organizations, `north` and `south`. In the first run
 one person lost access, one can read a second organization's project, and one
 has only an email address in common with a new account. The corrected run
-clears each difference.
+clears each difference, and lists the refusal the first run had left out.
 
 ## Prepare the files
 
@@ -55,7 +55,7 @@ Udibo.
 | `issuer`, `subject` | both | The `iss` and `sub` that provider puts in its tokens |
 | `previousIssuer`, `previousSubject` | destination, optional | The old `iss` and `sub`, when you carried them across |
 | `identities` | both, optional | Linked social accounts, `[{"provider":"google","subject":"1035"}]`, with the same provider name in both files |
-| `status` | both, optional | `active`, `suspended` or `unknown`. A user blocked in Auth0 is `suspended` |
+| `status` | both, optional | `active`, `suspended` or `unknown`. A user blocked in Auth0 is `suspended`. Leaving it out means `unknown` |
 | `email` | both, optional | Used only to say that a match by email isn't enough |
 
 For Auth0, `issuer` ends with a slash and `subject` is the `user_id`. For
@@ -97,6 +97,10 @@ says what it rests on:
 | `previous_identity` | The new record has the old issuer and subject |
 | `linked_identity` | Both have the same social account |
 | `reviewer` | You approved a pair that no identifier supports |
+
+An approval can't override an identifier. If the new record carries another
+account's `accountId` or old identity, the summary says so and the match doesn't
+count until you correct the record.
 
 **An email address never makes a match.** Two people can share one, and an
 address can pass to someone else.
@@ -143,14 +147,19 @@ You can share it.
 - **Access lost:** you expected yes, and the answer is no.
 - **Access gained:** the answer is yes where you expected no, or where you
   listed nothing.
-- **Unresolved:** an answer is missing, unknown or contradictory. That isn't a
-  failure, and it isn't a pass.
+- **Unresolved:** an answer is missing, unknown or contradictory, or it is no
+  where you listed nothing. That isn't a failure, and it isn't a pass.
+- **You listed no expected membership or access:** how many matched people
+  nobody asked about. It doesn't stop a clear result, so check that you meant
+  to leave them out.
 
 The exit code is 0 when every account is settled and every answer is as
 expected; 3 when something differs or is unresolved; 1 when a file can't be
 used, with its name and line but none of its text; and 2 for a wrong command.
-An account is settled when its approved match signed in, when it was suspended
-before and still is, or when you left it out of the import.
+An account is settled when it was active before the move and its approved match
+signed in, when it was suspended before and still is, or when you left it out of
+the import. A run with no expected memberships, or no expected access, never
+exits 0.
 
 A 0 covers only the accounts and questions in your files.
 

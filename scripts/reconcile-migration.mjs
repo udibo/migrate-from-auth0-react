@@ -93,6 +93,14 @@ export function readFolder(folder) {
   );
 }
 
+/** True when `destination` carries an identifier that names someone other than `account`. */
+function namesSomeoneElse(account, destination) {
+  return (
+    (destination.accountId !== undefined && destination.accountId !== account.accountId) ||
+    (destination.previousIssuer !== undefined && keyOf(destination.previousIssuer, destination.previousSubject) !== identityKey(account))
+  );
+}
+
 const keyOf = (...parts) => JSON.stringify(parts);
 const identityKey = ({ issuer, subject }) => keyOf(issuer, subject);
 
@@ -135,9 +143,10 @@ function candidatesFor(account, index) {
  * on the application's own ID, the previous issuer and subject, or a linked
  * identity, and counts only once `decisions` approves that exact pair. An
  * approval for a pair no identifier supports is a match you made yourself,
- * recorded as `reviewer`.
+ * recorded as `reviewer`. An approval never overrides an identifier that names
+ * someone else.
  */
-function matchAccounts({ source, destination, skipped = [], decisions = [] }) {
+function matchAccounts({ source, destination, skipped = [], decisions = [], signIns = [] }) {
   const accountsById = groupBy(source, (account) => account.accountId);
   const repeatedSourceIdentities = repeated(groupBy(source, identityKey));
   const destinationsByIdentity = groupBy(destination, identityKey);
@@ -181,20 +190,22 @@ function matchAccounts({ source, destination, skipped = [], decisions = [] }) {
       const chosen = candidates.find(({ destination: record }) => identityKey(record) === choice);
       person.destination = destinationsByIdentity.get(choice)[0];
       person.basis = chosen ? [...chosen.basis].sort() : ["reviewer"];
-      person.state = "mapped";
+      const left = skippedById.get(accountId)?.some(({ reason }) => reason !== "skipped");
+      person.state = namesSomeoneElse(account, person.destination) ? "identifiers_disagree" : left ? "matched_but_not_imported" : "mapped";
       continue;
     }
     if (candidates.length > 1) {
       person.state = "ambiguous";
     } else if (candidates.length === 1) {
       const [{ destination: record, basis }] = candidates;
-      person.state = repeatedDestinations.has(identityKey(record)) ? "duplicate_destination" : "needs_review";
+      person.state = repeatedDestinations.has(identityKey(record)) ? "duplicate_destination" : namesSomeoneElse(account, record) ? "identifiers_disagree" : "needs_review";
       person.destination = record;
       person.basis = [...basis].sort();
     } else if (all.length > 0) {
       person.state = "match_rejected";
     } else if (skippedById.has(accountId)) {
-      person.state = `import_${skippedById.get(accountId)[0].reason}`;
+      const reasons = new Set(skippedById.get(accountId).map(({ reason }) => reason));
+      person.state = reasons.size > 1 ? "import_reasons_conflict" : `import_${[...reasons][0]}`;
     } else {
       const sameEmail = account.email === undefined ? [] : (byEmail.get(account.email.trim().toLowerCase()) ?? []);
       person.state = sameEmail.length > 0 ? "same_email_only" : "missing";
@@ -206,8 +217,11 @@ function matchAccounts({ source, destination, skipped = [], decisions = [] }) {
   for (const claimants of claims.values()) if (claimants.length > 1) for (const person of claimants) person.state = "destination_shared";
   const claimed = new Set(people.flatMap((person) => (person.destination ? [person.destination] : person.state === "ambiguous" ? person.candidates : [])).map(identityKey));
   const unclaimed = destination.filter((record) => !claimed.has(identityKey(record)));
-  const strayDecisions = decisions.filter((record) => !accountsById.has(record.accountId));
-  return { people, unclaimed, strayDecisions };
+  const strays = [
+    ...[...decisions, ...skipped].filter((record) => !accountsById.has(record.accountId)).map(({ accountId }) => ({ accountId })),
+    ...signIns.filter((record) => !destinationsByIdentity.has(identityKey(record))).map(({ issuer, subject }) => ({ new: { issuer, subject } })),
+  ];
+  return { people, unclaimed, strays };
 }
 
 /**
@@ -221,7 +235,7 @@ function signInState(person, checks) {
   const [result] = results;
   if (status === "suspended") return result === "succeeded" ? "signed_in_while_suspended" : "suspended";
   if (person.sourceStatus === "suspended" && (status === "active" || result === "succeeded")) return "restored_by_the_move";
-  if (result === "succeeded") return "confirmed";
+  if (result === "succeeded") return person.sourceStatus === "active" ? "confirmed" : "unknown_before";
   if (result === "failed") return "failed";
   if (result === "needs_credential") return "needs_credential";
   return status === "unknown" ? "unknown_status" : "not_checked";
@@ -236,7 +250,8 @@ function settle(records, answer) {
 /**
  * Compares expected answers with observed ones, both keyed by application
  * account and question. An observed "yes" to a question with no expected
- * answer is access gained; an expected answer nobody checked is unresolved.
+ * answer is access gained; an observed "no" to one, and an expected answer
+ * nobody checked, are unresolved.
  */
 function compare({ expected, observed, question, answer, isYes, mapped, accountOf }) {
   const differences = [];
@@ -280,6 +295,7 @@ function compare({ expected, observed, question, answer, isYes, mapped, accountO
     if (got.conflict) add("unresolved", "results_conflict", accountId, records[0]);
     else if (got.value === "unknown") add("unresolved", "result_unknown", accountId, records[0]);
     else if (isYes(got.value)) add("gained", "nothing_expected", accountId, records[0]);
+    else add("unresolved", "refused_without_expectation", accountId, records[0]);
   }
   return differences;
 }
@@ -287,21 +303,24 @@ function compare({ expected, observed, question, answer, isYes, mapped, accountO
 /**
  * Reconciles the records `readFolder` returned. Pure and repeatable: the same
  * records give the same result, and a corrected record clears its difference.
- * Returns `{ people, unclaimed, strayDecisions, memberships, access }`, where
- * `memberships` and `access` are undefined when neither side was supplied.
+ * Returns `{ people, unclaimed, strays, unasked, memberships, access }`, where
+ * `memberships` and `access` are undefined when there is nothing to compare, and
+ * `unasked` are the mapped people no expectation is about.
  */
 export function reconcile(records) {
-  const { people, unclaimed, strayDecisions } = matchAccounts(records);
+  const { people, unclaimed, strays } = matchAccounts(records);
   const mapped = people.filter((person) => person.state === "mapped");
   const checks = groupBy(records.signIns ?? [], identityKey);
   for (const person of mapped) person.signIn = signInState(person, checks.get(identityKey(person.destination)) ?? []);
 
   const known = { mapped: new Set(mapped.map(({ accountId }) => accountId)), accountOf: new Map(mapped.map((person) => [identityKey(person.destination), person.accountId])) };
-  const supplied = (expected, observed) => expected !== undefined || observed !== undefined;
+  const asked = new Set([...(records.expectedMembers ?? []), ...(records.expectedAccess ?? [])].map(({ accountId }) => accountId));
+  const supplied = (...files) => files.some((file) => file?.length > 0);
   return {
     people,
     unclaimed,
-    strayDecisions,
+    strays,
+    unasked: mapped.filter(({ accountId }) => !asked.has(accountId)),
     memberships: supplied(records.expectedMembers, records.observedMembers)
       ? compare({
           expected: records.expectedMembers ?? [],
@@ -329,6 +348,8 @@ const MATCH_REASONS = {
   mapped: "Matched, and you approved the match",
   needs_review: "Matched, waiting for your approval",
   ambiguous: "More than one possible match",
+  identifiers_disagree: "The new account carries an ID or old identity that belongs to someone else",
+  matched_but_not_imported: "Matched, though you listed it as refused or left out of the import",
   destination_shared: "Two application accounts match one new account",
   duplicate_source: "The account ID or old identity appears more than once in the source file",
   duplicate_destination: "The new identity appears more than once in the destination file",
@@ -336,6 +357,7 @@ const MATCH_REASONS = {
   approval_out_of_date: "You approved a new account that isn't in the destination file",
   match_rejected: "You rejected every possible match",
   same_email_only: "Only an email address matches, which is not enough",
+  import_reasons_conflict: "Not imported, with reasons that disagree",
   import_skipped: "The import skipped it",
   import_refused: "The import refused it",
   import_left_out: "You left it out of the import",
@@ -349,6 +371,7 @@ const SIGN_IN_REASONS = {
   suspended: "Suspended",
   signed_in_while_suspended: "A sign-in succeeded although the account is listed as suspended",
   restored_by_the_move: "Suspended before the move, and not suspended now",
+  unknown_before: "A sign-in succeeded, but the account's status before the move is unknown",
   conflicting_checks: "Sign-in checks disagree",
   unknown_status: "No check, and the account's status is unknown",
   not_checked: "No check, though the account is active",
@@ -360,6 +383,7 @@ const COMPARE_REASONS = {
   refusal_expected: "you expected no, and the answer is yes",
   nothing_expected: "the answer is yes, and you listed no expectation",
   role_changed: "still a member, with another role",
+  refused_without_expectation: "the answer is no, and you listed no expectation",
   account_not_mapped: "the account has no approved match",
   result_missing: "no result supplied",
   result_unknown: "the result is unknown",
@@ -376,12 +400,12 @@ const isSettledSignIn = (person) => person.signIn === "confirmed" || (person.sig
 const isSettledAccount = (person) => person.state === "import_left_out" || (person.state === "mapped" && isSettledSignIn(person));
 
 /** True when the files show no difference and leave nothing unresolved. */
-export function isClear({ people, unclaimed, strayDecisions, memberships, access }) {
+export function isClear({ people, unclaimed, strays, memberships, access }) {
   return (
     people.length > 0 &&
     people.every(isSettledAccount) &&
     unclaimed.length === 0 &&
-    strayDecisions.length === 0 &&
+    strays.length === 0 &&
     memberships !== undefined &&
     access !== undefined &&
     [...memberships, ...access].every(({ outcome }) => outcome === "same")
@@ -393,10 +417,9 @@ function tally(records, key, order) {
   return Object.keys(order).filter((name) => groups.has(name)).map((name) => [name, groups.get(name).length]);
 }
 
-function comparisonLines(title, differences, files) {
-  if (differences === undefined) return ["", `## ${title}`, "", `Not compared: supply ${files}.`];
+function comparisonLines(title, differences, file) {
+  if (differences === undefined) return ["", `## ${title}`, "", `Not compared: list what you expect in ${file}.`];
   const lines = ["", `## ${title}`, ""];
-  if (differences.length === 0) lines.push("The files hold nothing to compare.");
   for (const [outcome, label] of Object.entries(OUTCOMES)) {
     for (const [reason, number] of tally(differences.filter((difference) => difference.outcome === outcome), (difference) => difference.reason, COMPARE_REASONS)) {
       lines.push(`- ${label}${COMPARE_REASONS[reason] ? `, ${COMPARE_REASONS[reason]}` : ""}: ${number}`);
@@ -407,7 +430,7 @@ function comparisonLines(title, differences, files) {
 
 /** The summary to share, as Markdown: counts and reasons, with no name, ID, address or organization. */
 export function formatSummary(result) {
-  const { people, unclaimed, strayDecisions, memberships, access } = result;
+  const { people, unclaimed, strays, unasked, memberships, access } = result;
   const mapped = people.filter((person) => person.state === "mapped");
   const lines = [
     "# Migration reconciliation",
@@ -421,17 +444,18 @@ export function formatSummary(result) {
     ...tally(people, (person) => person.state, MATCH_REASONS).map(([state, number]) => `- ${MATCH_REASONS[state]}: ${number}`),
   ];
   if (unclaimed.length > 0) lines.push(`- New accounts that match no application account: ${unclaimed.length}`);
-  if (strayDecisions.length > 0) lines.push(`- Decisions about an account that isn't in the source file: ${strayDecisions.length}`);
+  if (strays.length > 0) lines.push(`- Decisions, import results or sign-in checks about an account that isn't in the account files: ${strays.length}`);
+  if (unasked.length > 0) lines.push(`- Matched, and you listed no expected membership or access: ${unasked.length}`);
   lines.push("", `## Sign-in, for ${mapped.length} approved ${mapped.length === 1 ? "match" : "matches"}`, "");
   if (mapped.length === 0) lines.push("Nothing to check yet: approve a match first.");
   lines.push(...tally(mapped, (person) => person.signIn, SIGN_IN_REASONS).map(([state, number]) => `- ${SIGN_IN_REASONS[state]}: ${number}`));
-  lines.push(...comparisonLines("Organization membership", memberships, `${FILES.expectedMembers.name} and ${FILES.observedMembers.name}`));
-  lines.push(...comparisonLines("Access to data", access, `${FILES.expectedAccess.name} and ${FILES.observedAccess.name}`));
+  lines.push(...comparisonLines("Organization membership", memberships, FILES.expectedMembers.name));
+  lines.push(...comparisonLines("Access to data", access, FILES.expectedAccess.name));
   return `${lines.join("\n")}\n`;
 }
 
 /** The lines of the details file: who and what each count in the summary is about. */
-export function* detailRecords({ people, unclaimed, strayDecisions, memberships, access }) {
+export function* detailRecords({ people, unclaimed, strays, unasked, memberships, access }) {
   for (const { accountId, old, destination, basis, state, signIn, candidates, sameEmail } of people) {
     yield {
       type: "account",
@@ -445,7 +469,8 @@ export function* detailRecords({ people, unclaimed, strayDecisions, memberships,
     };
   }
   for (const { issuer, subject } of unclaimed) yield { type: "unclaimed_account", new: { issuer, subject } };
-  for (const { accountId } of strayDecisions) yield { type: "stray_decision", accountId };
+  for (const stray of strays) yield { type: "unknown_account", ...stray };
+  for (const { accountId } of unasked) yield { type: "no_expectation", accountId };
   for (const [type, differences] of [["membership", memberships], ["access", access]]) for (const difference of differences ?? []) if (difference.outcome !== "same") yield { type, ...difference };
 }
 
