@@ -11,6 +11,9 @@ Auth0, and then to [Udibo's hosted identity service](https://www.udibo.com/), on
 Each step is a commit range you can read on its own; compare two tags to see
 exactly what that step changes.
 
+`main` uses `@udibo/oauth2` 0.133.0. The step tags keep the versions
+listed below. Use `main` to rehearse with the current client.
+
 | Tag | What the app signs in with |
 | --- | --- |
 | `step-0-upstream` | The upstream sample: `@auth0/auth0-react` and Auth0 |
@@ -109,7 +112,7 @@ change: the tenant's access tokens use Auth0's default token profile, with
 `typ: JWT` and no `client_id` or `jti` claim, and `JwksTokenReader` accepts
 only RFC 9068 tokens (`typ: at+jwt`, with both claims). Switching the API's
 token profile to RFC 9068 in the Auth0 dashboard would allow it; step 1
-changes nothing at Auth0, so the API moves when its issuer does. The API now
+changes nothing at Auth0, and step 2 keeps the same verifier. The API now
 takes the issuer URL (`OAUTH_ISSUER`) instead of a domain, so it can also check
 the local identity provider's tokens in CI. Its `algorithms: ["RS256"]` is
 upstream's and, as before, has no effect: `express-oauth2-jwt-bearer`'s option
@@ -120,9 +123,10 @@ keys support, which is how it accepts the local provider's ES256 tokens.
 
 - **No `nonce` and no `response_mode` in the sign-in request.**
   `DirectClient` relies on PKCE and `state` for the code flow; `response_mode`
-  was `query`, the default for `response_type=code`. The client decodes the
-  ID token from its own token request rather than verifying its signature,
-  which OpenID Connect allows for a token received directly over TLS.
+  was `query`, the default for `response_type=code`. The 0.114.2 tags decode the
+  ID token without checking its signature. On `main`, `DirectClient` verifies
+  the signature against the keys at the discovered `jwks_uri` and checks the
+  claims. The issuer must allow the browser to fetch those keys.
 - **A page load starts signed out.** Tokens are in memory, and Auth0 returns
   no refresh token to a sign-in without `offline_access` (none came back to
   this tenant's sign-in), so a reload has nothing to resume from, and the client does not ask Auth0 again in a hidden iframe as Auth0's
@@ -177,8 +181,7 @@ configuration and data.
 
 ### Dependencies
 
-Every dependency is now pinned to an exact version, upgraded to the newest
-release at least two weeks old within its major version. React Router moves
+Step 1 pins direct dependencies to exact versions and upgrades several. React Router moves
 to 7.18.4, a major version, because 6.x has no release without its
 advisories; the app's imports are unchanged. `npm audit` drops from 31
 advisories to 20 (3 low, 17 moderate, none high or critical), all in
@@ -414,8 +417,10 @@ export it produced 3 records with `email`, `emailVerified`, `username` and
 already exists, so one imported here cannot be given step 4's `remotePassword`
 by importing it again.
 
-Udibo runs the import for you: you send the file and ask
-([Udibo runs the import for you](https://www.udibo.com/docs/identity/user-import#udibo-runs-the-import-for-you)).
+As a tenant owner, open **Users** → **More ways to add** → **Import users**.
+[Upload the converted file and review the preview](https://www.udibo.com/docs/identity/user-import#import-from-the-dashboard)
+before confirming. For blocked accounts, add `"disabled": true` to the
+converted records before upload or exclude them.
 The import was rehearsed on a local Udibo, in a scratch tenant, with three
 synthetic records shaped exactly like the real export and run through
 `auth0-to-udibo`:
@@ -613,8 +618,10 @@ source on again needs a future end date and the client secret entered again.
 
 ### Import one user first, then the rest
 
-Udibo runs the import on a hosted tenant: you send the file and ask
-([Udibo runs the import for you](https://www.udibo.com/docs/identity/user-import#udibo-runs-the-import-for-you)).
+As a tenant owner, open **Users** → **More ways to add** → **Import users**.
+[Upload the converted file and review the preview](https://www.udibo.com/docs/identity/user-import#import-from-the-dashboard)
+before confirming. For blocked accounts, add `"disabled": true` to the
+converted records before upload or exclude them.
 Plan two runs:
 
 1. **A file with the test user's line alone.** The import file has one user
@@ -946,11 +953,16 @@ trace includes what each step typed.
 
 ## Tested with
 
+On 2026-12-26 the component, behaviour and local Chromium tests ran on
+Node 26 with 0.133.0. The [scheduled run that day](https://github.com/udibo/migrate-from-auth0-react/actions/runs/51953308547)
+tested 0.133.0 against Auth0 and Udibo, with seven browser tests passing
+on each. The table records earlier runs.
+
 | Step | `@udibo/oauth2` | Node.js | Last live run |
 | --- | --- | --- | --- |
 | 0 | not used | 22, 24 (CI); 26 (locally) | 2026-11-06, [run 42172564187](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42172564187): 6 of 6 passed |
-| 1 | 0.114.2 | 22, 24 (CI); 26 (locally) | 2026-11-08 with 0.51.0, [run 42560839171](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42560839171): 7 of 7 passed. With 0.114.2 the unit, behaviour and browser tests passed locally through the local identity provider on 2026-12-08; the live run is not repeated yet |
-| 2 | 0.114.2 | 22, 24 (CI); 26 (locally) | 2026-11-10 with 0.51.0, [run 42954125573](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42954125573): 7 of 7 passed against Udibo, 7 of 7 against Auth0. With 0.114.2 the unit, behaviour and browser tests passed locally through the local identity provider on 2026-12-08; the live runs are not repeated yet |
+| 1 | 0.114.2 | 22, 24 (CI); 26 (locally) | 2026-11-08 with 0.51.0, [run 42560839171](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42560839171): 7 of 7 passed. With 0.114.2 the unit, behaviour and browser tests passed locally through the local identity provider on 2026-12-08 |
+| 2 | 0.114.2 | 22, 24 (CI); 26 (locally) | 2026-11-10 with 0.51.0, [run 42954125573](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42954125573): 7 of 7 passed against Udibo, 7 of 7 against Auth0. With 0.114.2 the unit, behaviour and browser tests passed locally through the local identity provider on 2026-12-08 |
 | 3 | 0.114.2 | 22, 24 (CI); 26 (locally) | Export: 2026-11-10 with 0.51.0, [run 42956429750](https://github.com/udibo/migrate-from-auth0-react/actions/runs/42956429750), 3 users. Tests: see the step 3 PR. With 0.114.2 the unit, behaviour and browser tests passed locally on 2026-12-08 |
 | 4 | 0.114.2 | 22, 24 (CI); 26 (locally) | None yet: see [What was tested](#what-was-tested). With 0.114.2 the unit, behaviour and browser tests passed locally on 2026-12-08 |
 
