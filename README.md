@@ -420,7 +420,7 @@ by importing it again.
 As a tenant owner, open **Users** → **More ways to add** → **Import users**.
 [Upload the converted file and review the preview](https://www.udibo.com/docs/identity/user-import#import-from-the-dashboard)
 before confirming. For blocked accounts, add `"disabled": true` to the
-converted records before upload or exclude them.
+converted records before upload and check the disabled count in the preview.
 The import was rehearsed on a local Udibo, in a scratch tenant, with three
 synthetic records shaped exactly like the real export and run through
 `auth0-to-udibo`:
@@ -552,7 +552,8 @@ a `remotePassword`, so they sign in the step 3 way:
 
 **The import does not carry Auth0's administrator block.** A user with
 `blocked: true` still gets a Udibo account, without a password, as at step 3.
-Remove those records from the file if they should not have one.
+Keep those records and add `"disabled": true` before uploading. Omitting them
+would free the email addresses for new sign-ups.
 
 **Users Auth0 asks for a second factor should not use step 4.** Auth0 can answer
 their check with `mfa_required`, which Udibo counts as a failed attempt even
@@ -621,7 +622,7 @@ source on again needs a future end date and the client secret entered again.
 As a tenant owner, open **Users** → **More ways to add** → **Import users**.
 [Upload the converted file and review the preview](https://www.udibo.com/docs/identity/user-import#import-from-the-dashboard)
 before confirming. For blocked accounts, add `"disabled": true` to the
-converted records before upload or exclude them.
+converted records before upload and check the disabled count in the preview.
 Plan two runs:
 
 1. **A file with the test user's line alone.** The import file has one user
