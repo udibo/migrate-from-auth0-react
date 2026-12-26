@@ -12,6 +12,7 @@ import { withInterrupts, writePrivateNdjson } from "../scripts/private-file.mjs"
 
 const DOMAIN = "tenant.example.test";
 const ADA = {
+  blocked: false,
   user_id: "auth0|a1b2c3",
   email: "ada@example.test",
   email_verified: true,
@@ -24,6 +25,7 @@ const ADA = {
   user_metadata: { theme: "light" },
 };
 const ALAN = {
+  blocked: false,
   user_id: "google-oauth2|1035",
   email: "alan@example.test",
   email_verified: true,
@@ -478,4 +480,23 @@ describe("describing an export", () => {
     const text = JSON.stringify(shape);
     for (const key of ["friend@example.test", "contacts", "customer-4711", "plan", "nickname-ada"]) assert.equal(text.includes(key), false, key);
   });
+});
+
+test("blocked accounts retain their address, disabled, in both imports", () => {
+  for (const remotePasswordConnection of [undefined, "Username-Password-Authentication"]) {
+    const record = toImportRecord({ ...ADA, blocked: true }, { remotePasswordConnection });
+    assert.equal(record.disabled, true);
+    assert.equal(record.email, ADA.email);
+    assert.equal(record.remotePassword, undefined);
+  }
+});
+
+test("unknown blocked status asks for verification before writing any output", async () => {
+  for (const blocked of [undefined, null, "false", 0]) {
+    const input = join(dir, "export.ndjson");
+    const output = join(dir, "import.ndjson");
+    fs.writeFileSync(input, JSON.stringify([ADA, { ...ALAN, blocked }]));
+    await assert.rejects(transformExport(input, output), /blocked or active\?/);
+    assert.equal(fs.existsSync(output), false);
+  }
 });
