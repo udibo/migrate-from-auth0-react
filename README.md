@@ -377,6 +377,11 @@ which printed only field names, types and counts):
 
 ### Turn it into Udibo import records
 
+Use the converter on main for both steps 3 and 4. The tags omit the block.
+If the export omits `blocked`, the current converter stops before writing.
+Check each affected user by ID in Auth0 and supply a verified boolean in
+a private working copy. Never default missing values to false.
+
 ```sh
 npm run auth0-to-udibo -- auth0-users.ndjson udibo-import.ndjson
 ```
@@ -388,6 +393,7 @@ with this mapping:
 | Auth0 | Udibo import record |
 | --- | --- |
 | `email`, `email_verified` | `email`, `emailVerified` |
+| `blocked` | `true` sets `disabled: true`. With `false`, omit `disabled`. |
 | `nickname`, `given_name`, `family_name`, `name` | `username`, `firstName`, `lastName`, `displayName` |
 | `identities[]` where `isSocial`, from `google-oauth2`, `github` or `apple` | `identities[]` with `provider` `google`, `github` or `apple`, and `subject` from `user_id` |
 | `app_metadata`, `user_metadata` | `metadata`, `userMetadata` |
@@ -419,8 +425,8 @@ by importing it again.
 
 As a tenant owner, open **Users** → **More ways to add** → **Import users**.
 [Upload the converted file and review the preview](https://www.udibo.com/docs/identity/user-import#import-from-the-dashboard)
-before confirming. For blocked accounts, add `"disabled": true` to the
-converted records before upload and check the disabled count in the preview.
+before confirming. Check the disabled count and reconcile skipped duplicates.
+An existing account skipped during import may still need disabling.
 The import was rehearsed on a local Udibo, in a scratch tenant, with three
 synthetic records shaped exactly like the real export and run through
 `auth0-to-udibo`:
@@ -550,10 +556,8 @@ a `remotePassword`, so they sign in the step 3 way:
   account, such as a social one: the exported `email` then belongs to the
   other account.
 
-**The import does not carry Auth0's administrator block.** A user with
-`blocked: true` still gets a Udibo account, without a password, as at step 3.
-Keep those records and add `"disabled": true` before uploading. Omitting them
-would free the email addresses for new sign-ups.
+**Main preserves administrator blocks.** A user with `blocked: true` gets
+`"disabled": true` and no remote password. Keep the record to reserve its address.
 
 **Users Auth0 asks for a second factor should not use step 4.** Auth0 can answer
 their check with `mfa_required`, which Udibo counts as a failed attempt even
@@ -621,8 +625,8 @@ source on again needs a future end date and the client secret entered again.
 
 As a tenant owner, open **Users** → **More ways to add** → **Import users**.
 [Upload the converted file and review the preview](https://www.udibo.com/docs/identity/user-import#import-from-the-dashboard)
-before confirming. For blocked accounts, add `"disabled": true` to the
-converted records before upload and check the disabled count in the preview.
+before confirming. Check the disabled count and reconcile skipped duplicates.
+An existing account skipped during import may still need disabling.
 Plan two runs:
 
 1. **A file with the test user's line alone.** The import file has one user

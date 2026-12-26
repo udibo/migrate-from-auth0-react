@@ -102,10 +102,14 @@ export function remotePasswordFor(user, connection) {
  * also gets a `remotePassword` (see `remotePasswordFor`).
  */
 export function toImportRecord(user, { remotePasswordConnection } = {}) {
+  if (typeof user?.blocked !== "boolean") {
+    throw new Error("Is every account blocked or active? Verify each missing or invalid blocked flag in Auth0 and supply true or false before converting.");
+  }
   const identities = socialIdentities(user)
     .filter((identity) => Object.hasOwn(AUTH0_SOCIAL_PRESETS, identity.provider))
     .map((identity) => ({ provider: AUTH0_SOCIAL_PRESETS[identity.provider], subject: String(identity.user_id) }));
   const record = {
+    disabled: user.blocked || undefined,
     email: present(user.email),
     emailVerified: user.email_verified === true,
     username: present(user.nickname),
